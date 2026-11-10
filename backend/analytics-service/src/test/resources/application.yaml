@@ -7,8 +7,8 @@ spring:
 
   datasource:
     url: ${TEST_ANALYTICS_DB_URL:jdbc:tc:postgresql:17:///analytics_test_db}
-    username: ${TEST_ANALYTICS_DB_USERNAME:test}
-    password: ${TEST_ANALYTICS_DB_PASSWORD:test}
+    username: ${TEST_ANALYTICS_DB_USERNAME:}
+    password: ${TEST_ANALYTICS_DB_PASSWORD:}
     driver-class-name: org.testcontainers.jdbc.ContainerDatabaseDriver
 
   jpa:

@@ -7,8 +7,8 @@ spring:
 
   datasource:
     url: ${PROCESSING_DB_URL:jdbc:postgresql://localhost:5432/processing_db}
-    username: ${PROCESSING_DB_USERNAME:postgres}
-    password: ${PROCESSING_DB_PASSWORD:change-me-local-processing-db-password}
+    username: ${PROCESSING_DB_USERNAME:}
+    password: ${PROCESSING_DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
 
   jpa:
