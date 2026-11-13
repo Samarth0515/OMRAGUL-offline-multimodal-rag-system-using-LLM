@@ -3,18 +3,23 @@ package com.omragul.identity.service.security;
 import com.omragul.identity.entity.rbac.UserRole;
 import com.omragul.identity.entity.user.User;
 import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.Jws;
-import io.jsonwebtoken.security.SignatureAlgorithm;
+import io.jsonwebtoken.Jwts;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
+import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.KeyFactory;
 import java.security.PrivateKey;
 import java.security.PublicKey;
+import java.security.interfaces.RSAKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.time.Instant;
@@ -27,19 +32,53 @@ import java.util.UUID;
 @Service
 public class JwtServiceImpl implements JwtService {
 
+    private static final String PRIVATE_KEY_PROPERTY = "identity.jwt.private-key";
+    private static final String PUBLIC_KEY_PROPERTY = "identity.jwt.public-key";
+    private static final String PRIVATE_KEY_ENV = "IDENTITY_JWT_PRIVATE_KEY_PATH";
+    private static final String PUBLIC_KEY_ENV = "IDENTITY_JWT_PUBLIC_KEY_PATH";
+
+    private static final String PKCS8_PRIVATE_HEADER = "-----BEGIN PRIVATE KEY-----";
+    private static final String PKCS8_PRIVATE_FOOTER = "-----END PRIVATE KEY-----";
+    private static final String PKCS1_PRIVATE_HEADER = "-----BEGIN RSA PRIVATE KEY-----";
+    private static final String X509_PUBLIC_HEADER = "-----BEGIN PUBLIC KEY-----";
+    private static final String X509_PUBLIC_FOOTER = "-----END PUBLIC KEY-----";
+
     private final PrivateKey privateKey;
     private final PublicKey publicKey;
     private final long expirationMinutes;
     private final String issuer;
 
+    @Autowired
     public JwtServiceImpl(
-            @Value("${identity.jwt.private-key}") Resource privateKeyResource,
-            @Value("${identity.jwt.public-key}") Resource publicKeyResource,
+            ResourceLoader resourceLoader,
+            @Value("${identity.jwt.private-key}") String privateKeyLocation,
+            @Value("${identity.jwt.public-key}") String publicKeyLocation,
             @Value("${identity.jwt.expiration-minutes}") long expirationMinutes,
             @Value("${identity.jwt.issuer}") String issuer
     ) {
+        this(
+                resolveResource(resourceLoader, privateKeyLocation, "private", PRIVATE_KEY_PROPERTY, PRIVATE_KEY_ENV),
+                resolveResource(resourceLoader, publicKeyLocation, "public", PUBLIC_KEY_PROPERTY, PUBLIC_KEY_ENV),
+                expirationMinutes,
+                issuer
+        );
+    }
+
+    public JwtServiceImpl(
+            Resource privateKeyResource,
+            Resource publicKeyResource,
+            long expirationMinutes,
+            String issuer
+    ) {
+        if (expirationMinutes <= 0) {
+            throw new IllegalStateException("identity.jwt.expiration-minutes must be greater than 0");
+        }
+        if (issuer == null || issuer.isBlank()) {
+            throw new IllegalStateException("identity.jwt.issuer must not be blank");
+        }
         this.privateKey = loadPrivateKey(privateKeyResource);
         this.publicKey = loadPublicKey(publicKeyResource);
+        validateKeyPairMatch(this.privateKey, this.publicKey);
         this.expirationMinutes = expirationMinutes;
         this.issuer = issuer;
     }
@@ -105,35 +144,65 @@ public class JwtServiceImpl implements JwtService {
         }
     }
 
+    private static Resource resolveResource(
+            ResourceLoader resourceLoader,
+            String location,
+            String keyLabel,
+            String propertyName,
+            String envVarName
+    ) {
+        if (location == null || location.isBlank()) {
+            throw new IllegalStateException(
+                    "RSA " + keyLabel + " key location is not configured. Set "
+                            + propertyName + " (or " + envVarName + ")."
+            );
+        }
+
+        String trimmed = location.trim();
+        if (trimmed.startsWith("classpath:") || trimmed.startsWith("file:")) {
+            return resourceLoader.getResource(trimmed);
+        }
+
+        // Allow bare filesystem paths (e.g. /run/secrets/... or secrets/certs/...) in addition to file:/classpath: URIs.
+        Path fsPath = Path.of(trimmed);
+        if (Files.isRegularFile(fsPath)) {
+            return new FileSystemResource(fsPath);
+        }
+
+        Resource resource = resourceLoader.getResource(trimmed);
+        if (resource.exists()) {
+            return resource;
+        }
+
+        if (fsPath.isAbsolute() || trimmed.contains("/") || trimmed.contains("\\")) {
+            return new FileSystemResource(fsPath);
+        }
+
+        return resource;
+    }
+
     private PrivateKey loadPrivateKey(Resource resource) {
 
-        try (InputStream inputStream = resource.getInputStream()) {
-
-            String key = new String(
-                    inputStream.readAllBytes(),
-                    StandardCharsets.UTF_8
+        try {
+            byte[] decodedKey = readPemBytes(
+                    resource,
+                    "private",
+                    PKCS8_PRIVATE_HEADER,
+                    PKCS8_PRIVATE_FOOTER,
+                    PRIVATE_KEY_PROPERTY,
+                    PRIVATE_KEY_ENV
             );
 
-            key = key
-                    .replace("-----BEGIN PRIVATE KEY-----", "")
-                    .replace("-----END PRIVATE KEY-----", "")
-                    .replaceAll("\\s+", "");
-
-            byte[] decodedKey = Base64.getDecoder()
-                    .decode(key);
-
-            PKCS8EncodedKeySpec keySpec =
-                    new PKCS8EncodedKeySpec(decodedKey);
-
-            KeyFactory keyFactory =
-                    KeyFactory.getInstance("RSA");
-
+            PKCS8EncodedKeySpec keySpec = new PKCS8EncodedKeySpec(decodedKey);
+            KeyFactory keyFactory = KeyFactory.getInstance("RSA");
             return keyFactory.generatePrivate(keySpec);
 
+        } catch (IllegalStateException exception) {
+            throw exception;
         } catch (Exception exception) {
-
+            String description = resource != null ? resource.getDescription() : "null";
             throw new IllegalStateException(
-                    "Failed to load RSA private key",
+                    "Failed to load RSA private key from " + description,
                     exception
             );
         }
@@ -141,35 +210,88 @@ public class JwtServiceImpl implements JwtService {
 
     private PublicKey loadPublicKey(Resource resource) {
 
-        try (InputStream inputStream = resource.getInputStream()) {
-
-            String key = new String(
-                    inputStream.readAllBytes(),
-                    StandardCharsets.UTF_8
+        try {
+            byte[] decodedKey = readPemBytes(
+                    resource,
+                    "public",
+                    X509_PUBLIC_HEADER,
+                    X509_PUBLIC_FOOTER,
+                    PUBLIC_KEY_PROPERTY,
+                    PUBLIC_KEY_ENV
             );
 
-            key = key
-                    .replace("-----BEGIN PUBLIC KEY-----", "")
-                    .replace("-----END PUBLIC KEY-----", "")
-                    .replaceAll("\\s+", "");
-
-            byte[] decodedKey = Base64.getDecoder()
-                    .decode(key);
-
-            X509EncodedKeySpec keySpec =
-                    new X509EncodedKeySpec(decodedKey);
-
-            KeyFactory keyFactory =
-                    KeyFactory.getInstance("RSA");
-
+            X509EncodedKeySpec keySpec = new X509EncodedKeySpec(decodedKey);
+            KeyFactory keyFactory = KeyFactory.getInstance("RSA");
             return keyFactory.generatePublic(keySpec);
 
+        } catch (IllegalStateException exception) {
+            throw exception;
         } catch (Exception exception) {
-
+            String description = resource != null ? resource.getDescription() : "null";
             throw new IllegalStateException(
-                    "Failed to load RSA public key",
+                    "Failed to load RSA public key from " + description,
                     exception
             );
+        }
+    }
+
+    private byte[] readPemBytes(
+            Resource resource,
+            String keyLabel,
+            String expectedHeader,
+            String expectedFooter,
+            String propertyName,
+            String envVarName
+    ) throws Exception {
+        if (resource == null || !resource.exists()) {
+            String description = resource != null ? resource.getDescription() : "null";
+            throw new IllegalStateException(
+                    "RSA " + keyLabel + " key resource not found: " + description
+                            + ". Configure " + propertyName + " (or environment variable " + envVarName
+                            + ") to point to an existing PEM file (e.g. file:/run/secrets/... or classpath:certs/...)."
+            );
+        }
+
+        String key;
+        try (InputStream inputStream = resource.getInputStream()) {
+            key = new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
+        }
+
+        if (key.isBlank()) {
+            throw new IllegalStateException(
+                    "RSA " + keyLabel + " key resource is empty: " + resource.getDescription()
+            );
+        }
+
+        if ("private".equals(keyLabel) && key.contains(PKCS1_PRIVATE_HEADER)) {
+            throw new IllegalStateException(
+                    "Unsupported PKCS#1 RSA private key format in " + resource.getDescription()
+                            + ". Convert it to PKCS#8 (" + PKCS8_PRIVATE_HEADER + ")."
+            );
+        }
+
+        if (!key.contains(expectedHeader) || !key.contains(expectedFooter)) {
+            throw new IllegalStateException(
+                    "Invalid PEM format for RSA " + keyLabel + " key in " + resource.getDescription()
+                            + "; expected " + expectedHeader
+            );
+        }
+
+        String normalized = key
+                .replace(expectedHeader, "")
+                .replace(expectedFooter, "")
+                .replaceAll("\\s+", "");
+
+        return Base64.getDecoder().decode(normalized);
+    }
+
+    private static void validateKeyPairMatch(PrivateKey privateKey, PublicKey publicKey) {
+        if (privateKey instanceof RSAKey rsaPrivate && publicKey instanceof RSAKey rsaPublic) {
+            if (!rsaPrivate.getModulus().equals(rsaPublic.getModulus())) {
+                throw new IllegalStateException(
+                        "Configured RSA private key and public key do not form a matching key pair"
+                );
+            }
         }
     }
 }
