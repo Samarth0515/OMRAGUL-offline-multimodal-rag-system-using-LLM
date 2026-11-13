@@ -15,6 +15,8 @@ FROM eclipse-temurin:21-jre
 
 WORKDIR /app
 
+RUN mkdir -p /app/certs
+
 COPY --from=builder /app/target/*.jar app.jar
 
 EXPOSE 8080
