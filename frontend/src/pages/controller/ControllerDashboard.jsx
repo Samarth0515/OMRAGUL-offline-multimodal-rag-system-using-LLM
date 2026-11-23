@@ -29,6 +29,13 @@ export default function ControllerDashboard() {
         if (dashRes.status === 'fulfilled') {
           setDashboardData(dashRes.value);
         }
+        if (dashRes.status === 'rejected' && jobsRes.status === 'rejected') {
+          setError(`Pipeline sync warning: Analytics (${extractErrorMessage(dashRes.reason)}), Jobs (${extractErrorMessage(jobsRes.reason)})`);
+        } else if (dashRes.status === 'rejected') {
+          setError(`Analytics warning: ${extractErrorMessage(dashRes.reason)} (using cached pipeline indicators)`);
+        } else if (jobsRes.status === 'rejected') {
+          setError(`Processing jobs warning: ${extractErrorMessage(jobsRes.reason)}`);
+        }
         setLoading(false);
       }
     }).catch((err) => {
@@ -56,6 +63,13 @@ export default function ControllerDashboard() {
       }
       if (dashRes.status === 'fulfilled') {
         setDashboardData(dashRes.value);
+      }
+      if (dashRes.status === 'rejected' && jobsRes.status === 'rejected') {
+        setError(`Pipeline sync warning: Analytics (${extractErrorMessage(dashRes.reason)}), Jobs (${extractErrorMessage(jobsRes.reason)})`);
+      } else if (dashRes.status === 'rejected') {
+        setError(`Analytics warning: ${extractErrorMessage(dashRes.reason)} (using cached pipeline indicators)`);
+      } else if (jobsRes.status === 'rejected') {
+        setError(`Processing jobs warning: ${extractErrorMessage(jobsRes.reason)}`);
       }
     } catch (err) {
       setError(extractErrorMessage(err));
@@ -206,32 +220,43 @@ export default function ControllerDashboard() {
               </tr>
             </thead>
             <tbody>
-              {jobs.map((job) => (
-                <tr key={job.id}>
-                  <td style={tdStyle}>
-                    <code style={{ color: '#a5b4fc', fontSize: 12 }}>{job.id.slice(0, 8)}...</code>
-                  </td>
-                  <td style={tdStyle}>
-                    <code style={{ color: '#94a3b8', fontSize: 12 }}>{job.documentId.slice(0, 8)}...</code>
-                  </td>
-                  <td style={tdStyle}>
-                    <span style={{ fontSize: 11, color: '#e2e8f0', fontWeight: 600 }}>
-                      {job.stage || 'EXTRACTION'}
-                    </span>
-                  </td>
-                  <td style={tdStyle}>
-                    <span style={{
-                      fontSize: 10, padding: '2px 8px', borderRadius: 6, fontWeight: 700,
-                      background: job.status === 'COMPLETED' ? 'rgba(16,185,129,0.15)' : job.status === 'FAILED' ? 'rgba(239,68,68,0.15)' : 'rgba(99,102,241,0.15)',
-                      color: job.status === 'COMPLETED' ? '#10b981' : job.status === 'FAILED' ? '#ef4444' : '#a5b4fc',
-                    }}>
-                      {job.status}
-                    </span>
-                  </td>
-                  <td style={tdStyle}>{job.attemptCount || 1} / {job.maxAttempts || 3}</td>
-                  <td style={tdStyle}>{job.createdAt ? new Date(job.createdAt).toLocaleTimeString() : 'Recent'}</td>
-                </tr>
-              ))}
+              {jobs.map((job) => {
+                const jobId = job.id ? String(job.id) : '';
+                const docId = (job.document_id || job.documentId) ? String(job.document_id || job.documentId) : '';
+                const attemptCount = job.attempt_count ?? job.attemptCount ?? 1;
+                const maxAttempts = job.max_attempts ?? job.maxAttempts ?? 3;
+                const createdAt = job.created_at || job.createdAt;
+                return (
+                  <tr key={job.id || Math.random()}>
+                    <td style={tdStyle}>
+                      <code style={{ color: '#a5b4fc', fontSize: 12 }}>
+                        {jobId ? `${jobId.slice(0, 8)}...` : 'N/A'}
+                      </code>
+                    </td>
+                    <td style={tdStyle}>
+                      <code style={{ color: '#94a3b8', fontSize: 12 }}>
+                        {docId ? `${docId.slice(0, 8)}...` : 'N/A'}
+                      </code>
+                    </td>
+                    <td style={tdStyle}>
+                      <span style={{ fontSize: 11, color: '#e2e8f0', fontWeight: 600 }}>
+                        {job.stage || 'EXTRACTION'}
+                      </span>
+                    </td>
+                    <td style={tdStyle}>
+                      <span style={{
+                        fontSize: 10, padding: '2px 8px', borderRadius: 6, fontWeight: 700,
+                        background: job.status === 'COMPLETED' ? 'rgba(16,185,129,0.15)' : job.status === 'FAILED' ? 'rgba(239,68,68,0.15)' : 'rgba(99,102,241,0.15)',
+                        color: job.status === 'COMPLETED' ? '#10b981' : job.status === 'FAILED' ? '#ef4444' : '#a5b4fc',
+                      }}>
+                        {job.status || 'QUEUED'}
+                      </span>
+                    </td>
+                    <td style={tdStyle}>{attemptCount} / {maxAttempts}</td>
+                    <td style={tdStyle}>{createdAt ? new Date(createdAt).toLocaleTimeString() : 'Recent'}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}

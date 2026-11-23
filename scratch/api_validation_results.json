@@ -1,0 +1,463 @@
+[
+  {
+    "service": "gateway-service",
+    "method": "GET",
+    "path": "/health",
+    "role": "ANONYMOUS",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"service\":\"gateway-service\",\"status\":\"UP\"}"
+  },
+  {
+    "service": "gateway-service",
+    "method": "GET",
+    "path": "/api/v1/users [Unauth]",
+    "role": "NONE",
+    "expected_status": 401,
+    "actual_status": 401,
+    "status": "PASS",
+    "details": "Protected rejection"
+  },
+  {
+    "service": "gateway-service",
+    "method": "GET",
+    "path": "/api/v1/users [Bad Token]",
+    "role": "NONE",
+    "expected_status": 401,
+    "actual_status": 401,
+    "status": "PASS",
+    "details": "Bad token rejection"
+  },
+  {
+    "service": "identity-service",
+    "method": "POST",
+    "path": "/api/v1/auth/login [Invalid Creds]",
+    "role": "ANONYMOUS",
+    "expected_status": [
+      400,
+      401
+    ],
+    "actual_status": 404,
+    "status": "FAIL",
+    "details": "{\"timestamp\":\"2026-11-13T09:23:22.768227100Z\",\"status\":404,\"error\":\"RESOURCE_NOT_FOUND\",\"message\":\"User not found with username: nonexistent\",\"path\":\"/api/v1/auth/login\"}"
+  },
+  {
+    "service": "identity-service",
+    "method": "POST",
+    "path": "/api/v1/auth/refresh",
+    "role": "USER",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"access_token\":\"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIwOWVkMGEyOC1kM2E5LTQwNWYtYThkOC1lYzEwNTcwZTcyOWQiLCJpc3MiOiJodHRwOi8vbG9jYWxob3N0OjgwODAiLCJ1c2VybmFtZSI6InRlc3R1c2VyIiwiZW1haWwiOiJ0ZXN0dXNlcjJAZXhhbXBsZS5jb20iLCJyb2xlcyI6WyJVU0VSIl0sInBlcm1pc3Npb25zIjpbIlVTRVJfUFJPRklMRV9SRUFEIiwiVVNFUl9QUk9GSUxFX1"
+  },
+  {
+    "service": "identity-service",
+    "method": "POST",
+    "path": "/api/v1/auth/signup",
+    "role": "ANONYMOUS",
+    "expected_status": 201,
+    "actual_status": 201,
+    "status": "PASS",
+    "details": "{\"message\":\"User registered successfully\",\"user\":{\"user_id\":\"53e4f60e-b301-401f-8d3e-2d4b4f38ac13\",\"username\":\"user_fa0a6d\",\"email\":\"user_fa0a6d@example.com\",\"status\":\"ACTIVE\",\"email_verified\":false,\"profile\":{\"first_name\":\"user_fa0a6d\",\"last_name\":null,\"phone_number\":null,\"gender\":null,\"date_of_bir"
+  },
+  {
+    "service": "identity-service",
+    "method": "GET",
+    "path": "/api/v1/users/{userId}",
+    "role": "USER",
+    "expected_status": 200,
+    "actual_status": 403,
+    "status": "FAIL",
+    "details": "{\"timestamp\":\"2026-11-13T09:23:23.186431900Z\",\"status\":403,\"error\":\"ACCESS_DENIED\",\"message\":\"You do not have permission to perform this action\",\"path\":\"/api/v1/users/09ed0a28-d3a9-405f-a8d8-ec10570e729d\"}"
+  },
+  {
+    "service": "identity-service",
+    "method": "GET",
+    "path": "/api/v1/users/{userId}/profile",
+    "role": "USER",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"first_name\":\"Test\",\"last_name\":\"User\",\"phone_number\":\"000001111\",\"gender\":null,\"date_of_birth\":null,\"timezone\":null,\"language\":null,\"bio\":null,\"profile_image_url\":null}"
+  },
+  {
+    "service": "identity-service",
+    "method": "GET",
+    "path": "/api/v1/users/{userId}/roles",
+    "role": "ADMIN",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "[{\"role_id\":\"c2d615d1-7fac-4332-aaf5-e321623b74aa\",\"role_name\":\"USER\",\"description\":\"Standard OMNIRAG user with personalized access and model/RAG querying capabilities\",\"permissions\":[]}]"
+  },
+  {
+    "service": "analytics-service",
+    "method": "GET",
+    "path": "/api/analytics/dashboard [Controller]",
+    "role": "CONTROLLER",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"data_status\":\"EMPTY\",\"documents\":{\"deleted\":0,\"failed\":0,\"processed\":0,\"total\":0},\"generated_at\":\"2026-11-13T09:23:23.422139400Z\",\"period_from\":\"2026-10-14T09:23:23.389293600Z\",\"period_to\":\"2026-11-13T09:23:23.389293600Z\",\"queries\":{\"avg_duration_ms\":null,\"failed\":0,\"succeeded\":0,\"total\":0},\"usage"
+  },
+  {
+    "service": "analytics-service",
+    "method": "GET",
+    "path": "/api/analytics/dashboard [User Forbidden]",
+    "role": "USER",
+    "expected_status": 403,
+    "actual_status": 403,
+    "status": "PASS",
+    "details": "{\"timestamp\":\"2026-11-13T09:23:23.438415800Z\",\"status\":403,\"error\":\"ACCESS_DENIED\",\"message\":\"You do not have permission to perform this action\",\"path\":\"/api/analytics/dashboard\"}"
+  },
+  {
+    "service": "analytics-service",
+    "method": "GET",
+    "path": "/api/analytics/documents [Controller]",
+    "role": "CONTROLLER",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"deleted\":0,\"failed\":0,\"generated_at\":\"2026-11-13T09:23:23.492061600Z\",\"period_from\":\"2026-10-14T09:23:23.474213300Z\",\"period_to\":\"2026-11-13T09:23:23.474213300Z\",\"processed\":0,\"total_document_events\":0,\"uploaded\":0}"
+  },
+  {
+    "service": "analytics-service",
+    "method": "GET",
+    "path": "/api/analytics/documents [User Forbidden]",
+    "role": "USER",
+    "expected_status": 403,
+    "actual_status": 403,
+    "status": "PASS",
+    "details": "{\"timestamp\":\"2026-11-13T09:23:23.519977400Z\",\"status\":403,\"error\":\"ACCESS_DENIED\",\"message\":\"You do not have permission to perform this action\",\"path\":\"/api/analytics/documents\"}"
+  },
+  {
+    "service": "analytics-service",
+    "method": "GET",
+    "path": "/api/analytics/queries [Controller]",
+    "role": "CONTROLLER",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"avg_duration_ms\":null,\"failed\":0,\"generated_at\":\"2026-11-13T09:23:23.545865500Z\",\"note\":\"Average query duration is unavailable: no query events with durationMs have been ingested yet.\",\"period_from\":\"2026-10-14T09:23:23.536834400Z\",\"period_to\":\"2026-11-13T09:23:23.536834400Z\",\"succeeded\":0,\"total_"
+  },
+  {
+    "service": "analytics-service",
+    "method": "GET",
+    "path": "/api/analytics/queries [User Forbidden]",
+    "role": "USER",
+    "expected_status": 403,
+    "actual_status": 403,
+    "status": "PASS",
+    "details": "{\"timestamp\":\"2026-11-13T09:23:23.598263100Z\",\"status\":403,\"error\":\"ACCESS_DENIED\",\"message\":\"You do not have permission to perform this action\",\"path\":\"/api/analytics/queries\"}"
+  },
+  {
+    "service": "analytics-service",
+    "method": "GET",
+    "path": "/api/analytics/usage [Controller]",
+    "role": "CONTROLLER",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"distinct_models\":0,\"generated_at\":\"2026-11-13T09:23:23.628478600Z\",\"model_usage_requests\":0,\"note\":\"No MODEL_USAGE events have been ingested yet. Token counts will populate once producer services (RAG, Agent, Multimodal) begin publishing MODEL_USAGE events to the internal ingestion endpoint.\",\"per"
+  },
+  {
+    "service": "analytics-service",
+    "method": "GET",
+    "path": "/api/analytics/usage [User Forbidden]",
+    "role": "USER",
+    "expected_status": 403,
+    "actual_status": 403,
+    "status": "PASS",
+    "details": "{\"timestamp\":\"2026-11-13T09:23:23.662158200Z\",\"status\":403,\"error\":\"ACCESS_DENIED\",\"message\":\"You do not have permission to perform this action\",\"path\":\"/api/analytics/usage\"}"
+  },
+  {
+    "service": "analytics-service",
+    "method": "GET",
+    "path": "/api/analytics/users [Controller]",
+    "role": "CONTROLLER",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"active_users\":0,\"generated_at\":\"2026-11-13T09:23:23.683469900Z\",\"new_registrations\":0,\"note\":\"'activeUsers' = distinct actorIds in analytics events for the period. Total registered user count from Identity Service is not available here (Identity integration is pending \u2014 see README for required con"
+  },
+  {
+    "service": "analytics-service",
+    "method": "GET",
+    "path": "/api/analytics/users [User Forbidden]",
+    "role": "USER",
+    "expected_status": 403,
+    "actual_status": 403,
+    "status": "PASS",
+    "details": "{\"timestamp\":\"2026-11-13T09:23:23.696990600Z\",\"status\":403,\"error\":\"ACCESS_DENIED\",\"message\":\"You do not have permission to perform this action\",\"path\":\"/api/analytics/users\"}"
+  },
+  {
+    "service": "analytics-service",
+    "method": "POST",
+    "path": "/internal/analytics/events",
+    "role": "INTERNAL",
+    "expected_status": [
+      200,
+      201,
+      202,
+      204
+    ],
+    "actual_status": 401,
+    "status": "FAIL",
+    "details": "{\"timestamp\":\"2026-11-13T09:23:23.764409200Z\",\"status\":401,\"error\":\"UNAUTHORIZED\",\"message\":\"Authentication is required\",\"path\":\"/internal/analytics/events\"}"
+  },
+  {
+    "service": "notification-service",
+    "method": "GET",
+    "path": "/api/notifications",
+    "role": "USER",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"content\":[],\"page_number\":0,\"page_size\":20,\"total_elements\":0,\"total_pages\":0,\"first\":true,\"last\":true,\"has_next\":false,\"has_previous\":false}"
+  },
+  {
+    "service": "notification-service",
+    "method": "GET",
+    "path": "/api/notifications/unread-count",
+    "role": "USER",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"unread_count\":0}"
+  },
+  {
+    "service": "notification-service",
+    "method": "PATCH",
+    "path": "/api/notifications/read-all",
+    "role": "USER",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"updated_count\":0,\"message\":\"All unread notifications marked as read\"}"
+  },
+  {
+    "service": "notification-service",
+    "method": "POST",
+    "path": "/internal/notifications",
+    "role": "INTERNAL",
+    "expected_status": [
+      200,
+      201,
+      202
+    ],
+    "actual_status": 401,
+    "status": "FAIL",
+    "details": "{\"timestamp\":\"2026-11-13T09:23:24.894784200Z\",\"status\":401,\"error\":\"UNAUTHORIZED\",\"message\":\"Authentication is required\",\"path\":\"/internal/notifications\"}"
+  },
+  {
+    "service": "knowledge-service",
+    "method": "POST",
+    "path": "/api/v1/knowledge-bases",
+    "role": "ADMIN",
+    "expected_status": [
+      200,
+      201
+    ],
+    "actual_status": 201,
+    "status": "PASS",
+    "details": "{\"createdAt\":\"2026-11-13T09:23:25.8482443\",\"createdBy\":\"71d7427c-bc80-46d9-a3fb-e5ee7d21f915\",\"description\":\"Automated Test KB\",\"id\":\"db08a8fd-308e-4afc-a8ae-508cfb01a63b\",\"name\":\"KB Test 1c30fa\",\"ownerId\":\"71d7427c-bc80-46d9-a3fb-e5ee7d21f915\",\"status\":\"ACTIVE\",\"updatedAt\":\"2026-11-13T09:23:25.8482"
+  },
+  {
+    "service": "knowledge-service",
+    "method": "GET",
+    "path": "/api/v1/knowledge-bases",
+    "role": "ADMIN",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "[{\"createdAt\":\"2026-11-13T09:23:25.848244\",\"createdBy\":\"71d7427c-bc80-46d9-a3fb-e5ee7d21f915\",\"description\":\"Automated Test KB\",\"id\":\"db08a8fd-308e-4afc-a8ae-508cfb01a63b\",\"name\":\"KB Test 1c30fa\",\"ownerId\":\"71d7427c-bc80-46d9-a3fb-e5ee7d21f915\",\"status\":\"ACTIVE\",\"updatedAt\":\"2026-11-13T09:23:25.8482"
+  },
+  {
+    "service": "knowledge-service",
+    "method": "GET",
+    "path": "/api/v1/knowledge-bases/{id}",
+    "role": "ADMIN",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"createdAt\":\"2026-11-13T09:23:25.848244\",\"createdBy\":\"71d7427c-bc80-46d9-a3fb-e5ee7d21f915\",\"description\":\"Automated Test KB\",\"id\":\"db08a8fd-308e-4afc-a8ae-508cfb01a63b\",\"name\":\"KB Test 1c30fa\",\"ownerId\":\"71d7427c-bc80-46d9-a3fb-e5ee7d21f915\",\"status\":\"ACTIVE\",\"updatedAt\":\"2026-11-13T09:23:25.84824"
+  },
+  {
+    "service": "knowledge-service",
+    "method": "GET",
+    "path": "/api/v1/knowledge-bases/{id}/statistics",
+    "role": "ADMIN",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"knowledgeBaseId\":\"db08a8fd-308e-4afc-a8ae-508cfb01a63b\",\"name\":\"KB Test 1c30fa\",\"status\":\"ACTIVE\",\"totalDocuments\":0,\"totalSizeBytes\":0}"
+  },
+  {
+    "service": "knowledge-service",
+    "method": "POST",
+    "path": "/api/v1/categories",
+    "role": "ADMIN",
+    "expected_status": [
+      200,
+      201
+    ],
+    "actual_status": 400,
+    "status": "FAIL",
+    "details": "{\"timestamp\":\"2026-11-13T09:23:26.191Z\",\"status\":400,\"error\":\"Bad Request\",\"path\":\"/api/v1/categories\"}"
+  },
+  {
+    "service": "knowledge-service",
+    "method": "GET",
+    "path": "/api/v1/categories/knowledge-base/{knowledgeBaseId}",
+    "role": "ADMIN",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "[]"
+  },
+  {
+    "service": "knowledge-service",
+    "method": "GET",
+    "path": "/api/v1/documents",
+    "role": "USER",
+    "expected_status": 200,
+    "actual_status": 405,
+    "status": "FAIL",
+    "details": "{\"timestamp\":\"2026-11-13T09:23:26.295Z\",\"status\":405,\"error\":\"Method Not Allowed\",\"path\":\"/api/v1/documents\"}"
+  },
+  {
+    "service": "knowledge-service",
+    "method": "POST",
+    "path": "/api/v1/documents",
+    "role": "USER",
+    "expected_status": [
+      200,
+      201
+    ],
+    "actual_status": 400,
+    "status": "FAIL",
+    "details": "{\"timestamp\":\"2026-11-13T09:23:26.413Z\",\"status\":400,\"error\":\"Bad Request\",\"path\":\"/api/v1/documents\"}"
+  },
+  {
+    "service": "processing-service",
+    "method": "GET",
+    "path": "/api/v1/processing/jobs",
+    "role": "CONTROLLER",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"content\":[{\"id\":\"ef428665-3cf8-4a27-b7d5-d79ad97a8e4a\",\"document_id\":\"d7248801-0e28-405d-939c-d96ccdb28657\",\"knowledge_base_id\":\"4dd6ad8b-5317-463f-b03c-5d2aba95adb0\",\"status\":\"FAILED\",\"stage\":\"FAILED\",\"current_step\":\"Job failed: maximum retry attempts exceeded\",\"attempt_count\":3,\"max_attempts\":3,"
+  },
+  {
+    "service": "embedding-service",
+    "method": "POST",
+    "path": "/api/v1/embeddings",
+    "role": "ANONYMOUS",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"model\":\"bge-m3\",\"embedding\":[-0.032695226,-0.0055186986,0.006774386,0.02314305,0.016812613,-0.016008707,0.038826067,-0.013978251,0.0098600285,0.002507221,-0.010521687,-0.0025921655,0.022831256,-0.02558596,-0.025701037,-0.02021133,-0.016982853,-0.021290284,0.0042858464,-0.047609232,-0.0421333,-0.06"
+  },
+  {
+    "service": "embedding-service",
+    "method": "POST",
+    "path": "/api/v1/embeddings/batch",
+    "role": "ANONYMOUS",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"model\":\"bge-m3\",\"embeddings\":[[-0.042076122,0.034304503,-0.045196757,-0.0060436847,0.018136144,-0.028199036,0.02855153,0.023837358,-0.0068019135,-0.0075107184,0.010944514,-0.02723883,-0.004956995,-0.032541092,0.006309372,0.005825307,-0.019791089,-0.0061850194,-0.020409424,-0.0045015584,-0.01278017"
+  },
+  {
+    "service": "rag-service",
+    "method": "GET",
+    "path": "/api/v1/rag/health",
+    "role": "ANONYMOUS",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"status\":\"UP\",\"service\":\"rag-service\"}"
+  },
+  {
+    "service": "rag-service",
+    "method": "POST",
+    "path": "/api/v1/rag/query/embedding",
+    "role": "ANONYMOUS",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"query\":\"RAG search query\",\"embedding\":[-0.0069305915,0.001492938,-0.023458226,0.011892745,-0.018032832,-0.004995296,0.036896627,-0.009016761,-0.053317796,-0.024952548,-0.017000522,-0.025465943,-0.02463463,0.018107073,0.011997029,-0.021762446,-0.02621138,0.009960746,0.054974243,0.013397023,0.035458"
+  },
+  {
+    "service": "rag-service",
+    "method": "POST",
+    "path": "/api/v1/rag/index",
+    "role": "ANONYMOUS",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"indexed\":1}"
+  },
+  {
+    "service": "rag-service",
+    "method": "POST",
+    "path": "/api/v1/rag/search",
+    "role": "ANONYMOUS",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"results\":[{\"score\":0.7137928605079651,\"document\":{\"chunk_id\":\"ck1\",\"document_id\":\"d1\",\"text\":\"Content chunk\"}}]}"
+  },
+  {
+    "service": "multimodal-service",
+    "method": "POST",
+    "path": "/api/v1/multimodal/chunk",
+    "role": "ANONYMOUS",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"chunks\":[\"OMNI-RAG system chunking verification test paragraph.\"],\"total_chunks\":1}"
+  },
+  {
+    "service": "multimodal-service",
+    "method": "POST",
+    "path": "/api/v1/multimodal/speech/transcribe",
+    "role": "ANONYMOUS",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"text\":\"Chapter 16\",\"language\":\"en\"}"
+  },
+  {
+    "service": "multimodal-service",
+    "method": "POST",
+    "path": "/api/v1/multimodal/ocr",
+    "role": "ANONYMOUS",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"text\":\"Sample Document 1\\n\\n\u2018Wall St Bears Claw Back Into the Black (Reuters) euters- Shortsallers\\n\\n\u2018Wall Steetsdwindling band of ulta-cynics are seeing green again\"}"
+  },
+  {
+    "service": "multimodal-service",
+    "method": "POST",
+    "path": "/api/v1/multimodal/pdf/extract",
+    "role": "ANONYMOUS",
+    "expected_status": 200,
+    "actual_status": 200,
+    "status": "PASS",
+    "details": "{\"text\":\"OMNI-RAG System Multimodal PDF Extraction Test Document.\\nThis document verifies text extraction from PDF files.\",\"pages\":1}"
+  },
+  {
+    "service": "agent-service",
+    "method": "POST",
+    "path": "/api/v1/agent/chat",
+    "role": "ANONYMOUS",
+    "expected_status": 200,
+    "actual_status": 500,
+    "status": "BLOCKED_DEPENDENCY",
+    "details": "External LLM weights pending in Ollama: Internal Server Error"
+  }
+]

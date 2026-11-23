@@ -216,7 +216,9 @@ export function TopBar({ role, pageLabel }) {
   }, [setIsOpen]);
 
   const displayName = user?.username || theme.dropdownName;
-  const userInitials = displayName ? displayName.slice(0, 2).toUpperCase() : theme.topAvatarInitials;
+  const userInitials = (typeof displayName === 'string' && displayName.length > 0)
+    ? displayName.slice(0, 2).toUpperCase()
+    : (theme.topAvatarInitials || 'U');
 
   return (
     <header style={{

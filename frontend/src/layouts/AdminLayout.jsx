@@ -4,6 +4,7 @@ import {
   LayoutDashboard, Users, BarChart3, FileCheck,
 } from 'lucide-react';
 import { SidebarShell, TopBar } from './shared/AppShell';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 
 const NAV = [
   { path: '/admin/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
@@ -55,7 +56,9 @@ export function AdminLayout({ children }) {
           pageLabel={currentLabel}
         />
         <main style={{ flex: 1, overflowY: 'auto' }}>
-          {children || <Outlet />}
+          <ErrorBoundary fallbackTitle="Admin Workspace Error">
+            {children || <Outlet />}
+          </ErrorBoundary>
         </main>
       </div>
     </div>

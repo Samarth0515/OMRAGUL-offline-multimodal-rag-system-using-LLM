@@ -61,6 +61,11 @@ class JwtServiceImplTest {
         assertThat(claims.get("username", String.class)).isEqualTo("alice");
         assertThat(claims.get("email", String.class)).isEqualTo("alice@example.com");
         assertThat(claims.get("roles", List.class)).containsExactly("USER");
+        assertThat(claims.get("permissions", List.class)).isNotNull();
+
+        String tokenWithPerms = jwtService.generateAccessToken(user, List.of("ANALYTICS_READ"));
+        Claims permsClaims = jwtService.extractClaims(tokenWithPerms);
+        assertThat(permsClaims.get("permissions", List.class)).containsExactly("ANALYTICS_READ");
 
         // Independently verify using the same X.509 public key parsing logic used by downstream services.
         PublicKey parsedPublicKey = KeyFactory.getInstance("RSA")

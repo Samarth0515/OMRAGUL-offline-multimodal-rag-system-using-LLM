@@ -81,7 +81,7 @@ export default function DashboardPage({ setPage }) {
             <button onClick={() => setPage('documents')} style={linkBtn}>View all</button>
           </Row>
           <div style={{ marginTop: 8 }}>
-            {documents.slice(0, 5).map((doc) => (
+            {(documents || []).slice(0, 5).map((doc) => (
               <div key={doc.id} style={listRow}>
                 <DocIcon type={doc.type} />
                 <div style={{ flex: 1, minWidth: 0 }}>
