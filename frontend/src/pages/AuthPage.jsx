@@ -2,14 +2,38 @@ import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Brain, Check, Eye, EyeOff, Shield, Settings2, UserCircle,
-  AlertCircle, ArrowRight, Loader2, Info,
+  AlertCircle, ArrowRight, Loader2, Info
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 
-const ROLES = [
-  { id: 'admin',      icon: Shield,     label: 'Admin',      subtitle: 'System governance & analytics' },
-  { id: 'controller', icon: Settings2,  label: 'Controller', subtitle: 'Document ingestion & processing' },
-  { id: 'user',       icon: UserCircle, label: 'User',       subtitle: 'Knowledge search & retrieval' },
+const DEMO_ACCOUNTS = [
+  {
+    role: 'ADMIN',
+    username: 'samarth',
+    password: 'Password@123',
+    icon: Shield,
+    color: '#ea580c',
+    label: 'Admin Account',
+    desc: 'System governance, global analytics, user management',
+  },
+  {
+    role: 'CONTROLLER',
+    username: 'sumit',
+    password: 'Password@123',
+    icon: Settings2,
+    color: '#7c3aed',
+    label: 'Controller Account',
+    desc: 'Batch uploads, document corpus, processing pipelines',
+  },
+  {
+    role: 'USER',
+    username: 'testuser',
+    password: 'Password@123',
+    icon: UserCircle,
+    color: '#0891b2',
+    label: 'User Account',
+    desc: 'Conversational RAG, voice query, citations',
+  },
 ];
 
 export default function AuthPage({ initialView = 'login' }) {
@@ -31,11 +55,19 @@ export default function AuthPage({ initialView = 'login' }) {
     confirm: '',
     firstName: '',
     lastName: '',
-    targetRole: 'admin',
   });
 
   const setField = (k) => (e) => {
     setFields((p) => ({ ...p, [k]: e.target.value }));
+    if (authError) setAuthError(null);
+  };
+
+  const applyDemoAccount = (acc) => {
+    setFields((p) => ({
+      ...p,
+      identifier: acc.username,
+      password: acc.password,
+    }));
     if (authError) setAuthError(null);
   };
 
@@ -67,15 +99,12 @@ export default function AuthPage({ initialView = 'login' }) {
     setAuthError(null);
 
     try {
-      const result = await login(
-        {
-          identifier: fields.identifier,
-          password: fields.password,
-        },
-        fields.targetRole
-      );
+      const result = await login({
+        identifier: fields.identifier.trim(),
+        password: fields.password,
+      });
 
-      const targetRole = result.role || fields.targetRole || 'user';
+      const targetRole = result.role || 'user';
       const defaultRoutes = {
         admin: '/admin/dashboard',
         controller: '/controller/dashboard',
@@ -83,7 +112,7 @@ export default function AuthPage({ initialView = 'login' }) {
       };
       navigate(defaultRoutes[targetRole] || '/user/chat', { replace: true });
     } catch {
-      // Error is set in context
+      // Error is stored in context
     } finally {
       setIsSubmitting(false);
     }
@@ -113,70 +142,95 @@ export default function AuthPage({ initialView = 'login' }) {
         email: fields.email.trim(),
         password: fields.password,
         profile: {
-          firstName: fields.firstName.trim() || undefined,
-          lastName: fields.lastName.trim() || undefined,
+          firstName: fields.firstName?.trim() || null,
+          lastName: fields.lastName?.trim() || null,
         },
       });
 
-      setSuccessMessage('Account created successfully! You can now sign in.');
+      setSuccessMessage('Account created successfully! Please sign in with your credentials.');
       setView('login');
-      setFields((p) => ({ ...p, identifier: p.username, password: '', confirm: '' }));
+      setFields((p) => ({ ...p, identifier: fields.username, password: '' }));
     } catch {
-      // Error is set in context
+      // Error is stored in context
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <div style={wrap}>
-      {/* Background glow */}
-      <div style={glow} />
-
-      <div style={panel}>
-        {/* Header Branding */}
-        <div style={{ textAlign: 'center', marginBottom: 26 }}>
-          <div style={logoBox}>
-            <Brain size={24} color="#fff" />
+    <div style={{
+      minHeight: '100vh',
+      background: 'radial-gradient(ellipse at top, #1e113a 0%, #080811 50%, #030307 100%)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: '24px 16px',
+      fontFamily: 'Inter, system-ui, sans-serif',
+      color: '#f1f5f9',
+    }}>
+      <div style={{
+        width: '100%',
+        maxWidth: 460,
+        background: 'rgba(15, 15, 26, 0.85)',
+        backdropFilter: 'blur(20px)',
+        border: '1px solid rgba(255, 255, 255, 0.08)',
+        borderRadius: 20,
+        padding: '36px 32px',
+        boxShadow: '0 25px 60px -15px rgba(0, 0, 0, 0.7), 0 0 40px rgba(124, 58, 237, 0.1)',
+      }}>
+        {/* Header */}
+        <div style={{ textAlign: 'center', marginBottom: 28 }}>
+          <div style={{
+            width: 52,
+            height: 52,
+            borderRadius: 14,
+            background: 'linear-gradient(135deg, #7c3aed, #a855f7)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            margin: '0 auto 16px',
+            boxShadow: '0 8px 24px rgba(124, 58, 237, 0.4)',
+          }}>
+            <Brain size={28} color="#fff" />
           </div>
-          <h2 style={{ fontWeight: 800, fontSize: 22, marginBottom: 6, color: '#f1f5f9' }}>
-            {view === 'login'  ? 'Welcome to OMNI-RAG' :
-             view === 'signup' ? 'Create an Account'   : 'Reset Password'}
-          </h2>
-          <p style={{ color: '#64748b', fontSize: 13 }}>
-            {view === 'login'  ? 'Enterprise Multi-Modal Retrieval-Augmented Generation' :
-             view === 'signup' ? 'Get started with intelligent document search' : "Account recovery assistance"}
+          <h1 style={{ fontWeight: 800, fontSize: 24, marginBottom: 6, color: '#f8fafc', letterSpacing: '-0.02em' }}>
+            {view === 'login' ? 'OMNIRAG Portal' :
+             view === 'signup' ? 'Create an Account' : 'Reset Credentials'}
+          </h1>
+          <p style={{ color: '#94a3b8', fontSize: 13, lineHeight: 1.5 }}>
+            {view === 'login' ? 'Enterprise Offline Multimodal Retrieval-Augmented Generation' :
+             view === 'signup' ? 'Join OMNIRAG with fine-grained access control' : 'Enterprise identity recovery'}
           </p>
         </div>
 
         {/* Global Error Banner */}
         {authError && (
           <div style={errorBanner}>
-            <AlertCircle size={15} color="#ef4444" style={{ flexShrink: 0, marginTop: 1 }} />
-            <span>{authError}</span>
+            <AlertCircle size={16} color="#ef4444" style={{ flexShrink: 0, marginTop: 1 }} />
+            <span style={{ fontSize: 13 }}>{authError}</span>
           </div>
         )}
 
         {/* Global Success Banner */}
         {successMessage && (
           <div style={successBanner}>
-            <Check size={15} color="#10b981" style={{ flexShrink: 0, marginTop: 1 }} />
-            <span>{successMessage}</span>
+            <Check size={16} color="#10b981" style={{ flexShrink: 0, marginTop: 1 }} />
+            <span style={{ fontSize: 13 }}>{successMessage}</span>
           </div>
         )}
 
-        {/* ── FORGOT PASSWORD VIEW ───────────────────────────────────────── */}
+        {/* VIEW: FORGOT PASSWORD */}
         {view === 'forgot' ? (
           <div>
             <div style={infoBox}>
               <Info size={16} color="#38bdf8" style={{ flexShrink: 0, marginTop: 2 }} />
               <div>
-                <strong style={{ color: '#e0f2fe', display: 'block', marginBottom: 4 }}>
-                  Backend Integration Note
+                <strong style={{ color: '#e0f2fe', display: 'block', marginBottom: 4, fontSize: 13 }}>
+                  Self-Service Reset Notice
                 </strong>
                 <p style={{ margin: 0, fontSize: 12, color: '#94a3b8', lineHeight: 1.5 }}>
-                  Self-service password reset is currently awaiting email SMTP service configuration.
-                  Please contact your system administrator or controller to reset credentials.
+                  In accordance with offline system architecture, password resets are governed by
+                  administrative credential rotation. Contact your system admin to reset access.
                 </p>
               </div>
             </div>
@@ -194,7 +248,7 @@ export default function AuthPage({ initialView = 'login' }) {
             <button
               type="button"
               onClick={() => {
-                setSuccessMessage('Password reset instructions requested. Please check with your administrator.');
+                setSuccessMessage('Reset request recorded. Please contact your system administrator.');
                 setView('login');
               }}
               style={submitBtn}
@@ -212,42 +266,45 @@ export default function AuthPage({ initialView = 'login' }) {
               </button>
             </p>
           </div>
-
         ) : view === 'signup' ? (
 
-          /* ── SIGNUP FORM ─────────────────────────────────────────────── */
+          /* VIEW: SIGNUP */
           <form onSubmit={handleSignupSubmit}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
               <Input
                 label="First Name"
                 value={fields.firstName}
                 onChange={setField('firstName')}
-                placeholder="Arjun"
+                placeholder="Samarth"
               />
               <Input
                 label="Last Name"
                 value={fields.lastName}
                 onChange={setField('lastName')}
-                placeholder="Sharma"
+                placeholder="Navale"
               />
             </div>
 
-            <Input
-              label="Username"
-              value={fields.username}
-              onChange={setField('username')}
-              placeholder="arjun_sharma"
-              required
-            />
+            <div style={{ marginBottom: 12 }}>
+              <Input
+                label="Username"
+                value={fields.username}
+                onChange={setField('username')}
+                placeholder="samarth_dev"
+                required
+              />
+            </div>
 
-            <Input
-              label="Email Address"
-              type="email"
-              value={fields.email}
-              onChange={setField('email')}
-              placeholder="arjun@example.com"
-              required
-            />
+            <div style={{ marginBottom: 12 }}>
+              <Input
+                label="Email Address"
+                type="email"
+                value={fields.email}
+                onChange={setField('email')}
+                placeholder="samarth@example.com"
+                required
+              />
+            </div>
 
             <div style={{ position: 'relative', marginBottom: 12 }}>
               <Input
@@ -257,7 +314,6 @@ export default function AuthPage({ initialView = 'login' }) {
                 onChange={setField('password')}
                 placeholder="••••••••"
                 required
-                noMargin
               />
               <button
                 type="button"
@@ -268,14 +324,16 @@ export default function AuthPage({ initialView = 'login' }) {
               </button>
             </div>
 
-            <Input
-              label="Confirm Password"
-              type="password"
-              value={fields.confirm}
-              onChange={setField('confirm')}
-              placeholder="••••••••"
-              required
-            />
+            <div style={{ marginBottom: 20 }}>
+              <Input
+                label="Confirm Password"
+                type="password"
+                value={fields.confirm}
+                onChange={setField('confirm')}
+                placeholder="••••••••"
+                required
+              />
+            </div>
 
             <button
               type="submit"
@@ -287,12 +345,12 @@ export default function AuthPage({ initialView = 'login' }) {
                   <Loader2 size={16} className="spin" /> Registering...
                 </span>
               ) : (
-                'Create OMNI-RAG Account →'
+                'Create Account →'
               )}
             </button>
 
             <p style={{ textAlign: 'center', color: '#64748b', fontSize: 13, marginTop: 18 }}>
-              Already have an account?{' '}
+              Already registered?{' '}
               <button
                 type="button"
                 onClick={() => { setView('login'); setAuthError(null); }}
@@ -302,75 +360,84 @@ export default function AuthPage({ initialView = 'login' }) {
               </button>
             </p>
           </form>
-
         ) : (
 
-          /* ── LOGIN FORM ──────────────────────────────────────────────── */
+          /* VIEW: LOGIN */
           <form onSubmit={handleLoginSubmit}>
-            {/* Target Role Selector */}
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ fontSize: 12, color: '#64748b', display: 'block', marginBottom: 8, fontWeight: 600 }}>
-                Select Workspace Mode
-              </label>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {ROLES.map(({ id, icon: Icon, label, subtitle }) => {
-                  const selected = fields.targetRole === id;
+            {/* Quick-fill Development Accounts */}
+            <div style={{ marginBottom: 20 }}>
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: 8,
+              }}>
+                <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  Quick Fill Dev Accounts
+                </span>
+                <span style={{ fontSize: 10, color: '#64748b' }}>
+                  Backend RBAC Enforced
+                </span>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                {DEMO_ACCOUNTS.map((acc) => {
+                  const Icon = acc.icon;
+                  const isSelected = fields.identifier === acc.username;
                   return (
                     <button
-                      key={id}
+                      key={acc.role}
                       type="button"
-                      onClick={() => setFields((p) => ({ ...p, targetRole: id }))}
+                      onClick={() => applyDemoAccount(acc)}
+                      title={`${acc.label}: ${acc.desc}`}
                       style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 12,
-                        padding: '8px 12px',
+                        padding: '10px 8px',
                         borderRadius: 10,
+                        border: isSelected
+                          ? `1px solid ${acc.color}`
+                          : '1px solid rgba(255, 255, 255, 0.08)',
+                        background: isSelected
+                          ? 'rgba(124, 58, 237, 0.15)'
+                          : 'rgba(255, 255, 255, 0.02)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: 6,
                         cursor: 'pointer',
-                        textAlign: 'left',
-                        background: selected ? 'rgba(99,102,241,0.14)' : 'rgba(255,255,255,0.02)',
-                        border: selected ? '1px solid rgba(168,85,247,0.5)' : '1px solid rgba(255,255,255,0.07)',
                         transition: 'all 0.15s',
                       }}
                     >
                       <div style={{
-                        width: 32,
-                        height: 32,
-                        borderRadius: 8,
-                        flexShrink: 0,
-                        background: selected ? 'rgba(124,58,237,0.25)' : 'rgba(255,255,255,0.04)',
+                        width: 28,
+                        height: 28,
+                        borderRadius: 7,
+                        background: `${acc.color}22`,
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
                       }}>
-                        <Icon size={16} color={selected ? '#c084fc' : '#64748b'} />
+                        <Icon size={14} color={acc.color} />
                       </div>
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ fontSize: 13, fontWeight: 700, color: selected ? '#f1f5f9' : '#94a3b8' }}>
-                          {label}
-                        </div>
-                        <div style={{ fontSize: 11, color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {subtitle}
-                        </div>
-                      </div>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: isSelected ? '#f1f5f9' : '#cbd5e1' }}>
+                        {acc.role}
+                      </span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            {/* Identifier input */}
-            <Input
-              label="Username or Email"
-              type="text"
-              value={fields.identifier}
-              onChange={setField('identifier')}
-              placeholder="admin or admin@omnirag.local"
-              required
-            />
+            <div style={{ marginBottom: 14 }}>
+              <Input
+                label="Username or Email"
+                value={fields.identifier}
+                onChange={setField('identifier')}
+                placeholder="samarth or samarth@example.com"
+                required
+              />
+            </div>
 
-            {/* Password input */}
-            <div style={{ position: 'relative', marginBottom: 10 }}>
+            <div style={{ position: 'relative', marginBottom: 8 }}>
               <Input
                 label="Password"
                 type={showPass ? 'text' : 'password'}
@@ -378,7 +445,6 @@ export default function AuthPage({ initialView = 'login' }) {
                 onChange={setField('password')}
                 placeholder="••••••••"
                 required
-                noMargin
               />
               <button
                 type="button"
@@ -389,13 +455,13 @@ export default function AuthPage({ initialView = 'login' }) {
               </button>
             </div>
 
-            <div style={{ textAlign: 'right', marginBottom: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 20 }}>
               <button
                 type="button"
                 onClick={() => { setView('forgot'); setAuthError(null); }}
-                style={linkBtn}
+                style={{ ...linkBtn, fontSize: 12, color: '#a78bfa' }}
               >
-                Forgot credentials?
+                Forgot password?
               </button>
             </div>
 
@@ -406,23 +472,23 @@ export default function AuthPage({ initialView = 'login' }) {
             >
               {isSubmitting ? (
                 <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                  <Loader2 size={16} style={{ animation: 'spin 0.8s linear infinite' }} /> Authenticating...
+                  <Loader2 size={16} className="spin" /> Authenticating...
                 </span>
               ) : (
-                <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                  Sign In to OMNI-RAG <ArrowRight size={15} />
+                <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                  Sign In to OMNIRAG <ArrowRight size={15} />
                 </span>
               )}
             </button>
 
-            <p style={{ textAlign: 'center', color: '#64748b', fontSize: 13, marginTop: 18 }}>
-              Don&apos;t have an account?{' '}
+            <p style={{ textAlign: 'center', color: '#64748b', fontSize: 13, marginTop: 22 }}>
+              Don't have an account?{' '}
               <button
                 type="button"
                 onClick={() => { setView('signup'); setAuthError(null); }}
                 style={linkBtn}
               >
-                Sign up
+                Create one
               </button>
             </p>
           </form>
@@ -432,12 +498,14 @@ export default function AuthPage({ initialView = 'login' }) {
   );
 }
 
-function Input({ label, type = 'text', value, onChange, placeholder, required = false, noMargin = false }) {
+function Input({ label, type = 'text', value, onChange, placeholder, required = false }) {
   return (
-    <div style={{ marginBottom: noMargin ? 0 : 12 }}>
-      <label style={{ fontSize: 12, color: '#94a3b8', display: 'block', marginBottom: 5, fontWeight: 500 }}>
-        {label}
-      </label>
+    <div>
+      {label && (
+        <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#94a3b8', marginBottom: 6 }}>
+          {label} {required && <span style={{ color: '#ef4444' }}>*</span>}
+        </label>
+      )}
       <input
         type={type}
         value={value}
@@ -446,135 +514,97 @@ function Input({ label, type = 'text', value, onChange, placeholder, required = 
         required={required}
         style={{
           width: '100%',
-          padding: '10px 14px',
-          borderRadius: 10,
-          border: '1px solid rgba(255,255,255,0.1)',
-          background: 'rgba(255,255,255,0.04)',
-          color: '#f1f5f9',
-          fontSize: 13,
           boxSizing: 'border-box',
+          padding: '11px 14px',
+          background: 'rgba(255, 255, 255, 0.04)',
+          border: '1px solid rgba(255, 255, 255, 0.1)',
+          borderRadius: 10,
+          color: '#f8fafc',
+          fontSize: 14,
           outline: 'none',
-          transition: 'border-color 0.2s',
+          transition: 'all 0.15s ease',
         }}
-        onFocus={(e) => { e.currentTarget.style.borderColor = '#7c3aed'; }}
-        onBlur={(e) => { e.currentTarget.style.borderColor = 'rgba(255,255,255,0.1)'; }}
+        onFocus={(e) => {
+          e.target.style.borderColor = '#8b5cf6';
+          e.target.style.boxShadow = '0 0 0 3px rgba(139, 92, 246, 0.2)';
+        }}
+        onBlur={(e) => {
+          e.target.style.borderColor = 'rgba(255, 255, 255, 0.1)';
+          e.target.style.boxShadow = 'none';
+        }}
       />
     </div>
   );
 }
 
-const wrap = {
-  minHeight: '100vh',
-  background: '#05050a',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  fontFamily: 'var(--font, sans-serif)',
-  position: 'relative',
-  padding: '24px 16px',
-};
-
-const glow = {
-  position: 'absolute',
-  inset: 0,
-  pointerEvents: 'none',
-  background: 'radial-gradient(ellipse 60% 50% at 50% 30%, rgba(124,58,237,0.15), transparent)',
-};
-
-const panel = {
-  background: 'rgba(15,17,26,0.85)',
-  backdropFilter: 'blur(16px)',
-  WebkitBackdropFilter: 'blur(16px)',
-  border: '1px solid rgba(255,255,255,0.1)',
-  borderRadius: 24,
-  padding: '36px 32px',
-  width: '100%',
-  maxWidth: 440,
-  position: 'relative',
-  zIndex: 1,
-  boxShadow: '0 20px 48px rgba(0,0,0,0.6)',
-};
-
-const logoBox = {
-  width: 50,
-  height: 50,
-  borderRadius: 14,
-  background: 'linear-gradient(135deg, #7c3aed, #a855f7)',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  margin: '0 auto 16px',
-  boxShadow: '0 4px 16px rgba(124,58,237,0.35)',
-};
-
 const submitBtn = {
   width: '100%',
-  padding: '12px',
-  borderRadius: 10,
-  border: 'none',
-  background: 'linear-gradient(135deg, #7c3aed, #6366f1)',
+  padding: '12px 16px',
+  background: 'linear-gradient(135deg, #7c3aed 0%, #6366f1 100%)',
   color: '#fff',
+  border: 'none',
+  borderRadius: 10,
   fontSize: 14,
   fontWeight: 700,
   cursor: 'pointer',
-  marginTop: 6,
-  boxShadow: '0 4px 16px rgba(124,58,237,0.3)',
-  transition: 'transform 0.15s, opacity 0.15s',
-};
-
-const eyeBtn = {
-  position: 'absolute',
-  right: 12,
-  bottom: 9,
-  background: 'none',
-  border: 'none',
-  cursor: 'pointer',
-  color: '#64748b',
-  padding: 4,
+  boxShadow: '0 4px 14px rgba(124, 58, 237, 0.35)',
+  transition: 'all 0.2s',
 };
 
 const linkBtn = {
   background: 'none',
   border: 'none',
-  color: '#a5b4fc',
+  color: '#8b5cf6',
   cursor: 'pointer',
-  fontSize: 13,
   fontWeight: 600,
+  fontSize: 13,
+  padding: 0,
+};
+
+const eyeBtn = {
+  position: 'absolute',
+  right: 12,
+  top: 36,
+  background: 'none',
+  border: 'none',
+  color: '#64748b',
+  cursor: 'pointer',
+  display: 'flex',
+  alignItems: 'center',
+  padding: 0,
 };
 
 const errorBanner = {
   display: 'flex',
   alignItems: 'flex-start',
-  gap: 8,
-  padding: '10px 14px',
+  gap: 10,
+  padding: '11px 14px',
+  background: 'rgba(239, 68, 68, 0.1)',
+  border: '1px solid rgba(239, 68, 68, 0.3)',
   borderRadius: 10,
-  background: 'rgba(239,68,68,0.12)',
-  border: '1px solid rgba(239,68,68,0.3)',
   color: '#fca5a5',
-  fontSize: 12,
   marginBottom: 16,
 };
 
 const successBanner = {
   display: 'flex',
   alignItems: 'flex-start',
-  gap: 8,
-  padding: '10px 14px',
+  gap: 10,
+  padding: '11px 14px',
+  background: 'rgba(16, 185, 129, 0.1)',
+  border: '1px solid rgba(16, 185, 129, 0.3)',
   borderRadius: 10,
-  background: 'rgba(16,185,129,0.12)',
-  border: '1px solid rgba(16,185,129,0.3)',
-  color: '#86efac',
-  fontSize: 12,
+  color: '#6ee7b7',
   marginBottom: 16,
 };
 
 const infoBox = {
   display: 'flex',
   alignItems: 'flex-start',
-  gap: 10,
-  padding: '12px 14px',
-  borderRadius: 12,
-  background: 'rgba(56,189,248,0.08)',
-  border: '1px solid rgba(56,189,248,0.2)',
+  gap: 12,
+  padding: '14px',
+  background: 'rgba(56, 189, 248, 0.08)',
+  border: '1px solid rgba(56, 189, 248, 0.2)',
+  borderRadius: 10,
   marginBottom: 18,
 };

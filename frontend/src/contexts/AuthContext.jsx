@@ -4,10 +4,15 @@ import { extractErrorMessage } from '../api/client';
 
 const AuthContext = createContext(null);
 
+/**
+ * Safely decodes a base64url-encoded JWT token without external libraries.
+ */
 function parseJwt(token) {
   try {
-    const base64Url = token.split('.')[1];
-    if (!base64Url) return null;
+    if (!token || typeof token !== 'string') return null;
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const base64Url = parts[1];
     const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
     const jsonPayload = decodeURIComponent(
       atob(base64)
@@ -21,20 +26,30 @@ function parseJwt(token) {
   }
 }
 
-function resolveRole(claims, userObject, requestedRole) {
+/**
+ * Normalizes backend role names (e.g. ROLE_ADMIN, ADMIN, admin) into standard UI role keys.
+ * Backend-issued claims are the sole source of truth.
+ */
+export function normalizeRoles(rolesInput) {
+  if (!rolesInput) return [];
+  const list = Array.isArray(rolesInput) ? rolesInput : [rolesInput];
+  return list
+    .filter(Boolean)
+    .map((r) => String(r).toUpperCase().replace(/^ROLE_/, ''));
+}
+
+/**
+ * Derives the active workspace role strictly from verified backend JWT claims or user entity.
+ * Priority order: ADMIN > CONTROLLER > USER.
+ */
+function resolveRole(claims, userObject) {
   const rolesList = claims?.roles || userObject?.roles || [];
-  const normalized = Array.isArray(rolesList)
-    ? rolesList.map((r) => String(r).toUpperCase().replace(/^ROLE_/, ''))
-    : [String(rolesList).toUpperCase().replace(/^ROLE_/, '')];
+  const normalized = normalizeRoles(rolesList);
 
   if (normalized.includes('ADMIN')) return 'admin';
   if (normalized.includes('CONTROLLER')) return 'controller';
   if (normalized.includes('USER')) return 'user';
 
-  // Fallback to requested/persisted role or 'user'
-  if (['admin', 'controller', 'user'].includes(requestedRole?.toLowerCase())) {
-    return requestedRole.toLowerCase();
-  }
   return 'user';
 }
 
@@ -42,7 +57,6 @@ function getInitialAuthState() {
   try {
     const storedToken = localStorage.getItem('omnirag_access_token');
     const storedUser = localStorage.getItem('omnirag_user');
-    const storedRole = localStorage.getItem('omnirag_role');
 
     if (storedToken) {
       const claims = parseJwt(storedToken);
@@ -50,20 +64,26 @@ function getInitialAuthState() {
 
       if (!isExpired) {
         const parsedUser = storedUser ? JSON.parse(storedUser) : null;
+        const resolvedRole = resolveRole(claims, parsedUser);
+        const permissions = Array.isArray(claims?.permissions) ? claims.permissions : [];
+
         return {
           user: parsedUser,
           token: storedToken,
-          role: resolveRole(claims, parsedUser, storedRole),
+          role: resolvedRole,
+          permissions,
         };
       }
+      // Expired token: clear storage
       localStorage.removeItem('omnirag_access_token');
+      localStorage.removeItem('omnirag_refresh_token');
       localStorage.removeItem('omnirag_user');
       localStorage.removeItem('omnirag_role');
     }
   } catch (e) {
     console.warn('Failed to restore auth session:', e);
   }
-  return { user: null, token: null, role: 'user' };
+  return { user: null, token: null, role: 'user', permissions: [] };
 }
 
 export function AuthProvider({ children }) {
@@ -71,15 +91,17 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(initial.user);
   const [accessToken, setAccessToken] = useState(initial.token);
   const [role, setRole] = useState(initial.role);
-  const [isLoading] = useState(false);
+  const [permissions, setPermissions] = useState(initial.permissions);
+  const [isLoading, setIsLoading] = useState(false);
   const [authError, setAuthError] = useState(null);
 
-  // Listen to logout event dispatched by 401 refresh failure
+  // Listen to 401 refresh failure events
   useEffect(() => {
     const handleForceLogout = () => {
       setUser(null);
       setAccessToken(null);
       setRole('user');
+      setPermissions([]);
       setAuthError('Your session has expired. Please sign in again.');
     };
 
@@ -87,19 +109,26 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener('omnirag:auth_logout', handleForceLogout);
   }, []);
 
-  const login = useCallback(async (credentials, requestedRole = null) => {
+  const login = useCallback(async (credentials) => {
     setAuthError(null);
+    setIsLoading(true);
     try {
       const data = await authApi.login({
-        identifier: credentials.identifier || credentials.email,
+        identifier: credentials.identifier || credentials.email || credentials.username,
         password: credentials.password,
       });
 
       const token = data.accessToken || data.access_token;
       const refreshToken = data.refreshToken || data.refresh_token;
       const userData = data.user;
+
+      if (!token) {
+        throw new Error('Authentication succeeded but no access token was returned.');
+      }
+
       const claims = parseJwt(token);
-      const determinedRole = resolveRole(claims, userData, requestedRole);
+      const determinedRole = resolveRole(claims, userData);
+      const tokenPermissions = Array.isArray(claims?.permissions) ? claims.permissions : [];
 
       localStorage.setItem('omnirag_access_token', token);
       if (refreshToken) {
@@ -113,17 +142,21 @@ export function AuthProvider({ children }) {
       setAccessToken(token);
       setUser(userData);
       setRole(determinedRole);
+      setPermissions(tokenPermissions);
 
       return { success: true, role: determinedRole, user: userData };
     } catch (err) {
       const msg = extractErrorMessage(err);
       setAuthError(msg);
       throw new Error(msg, { cause: err });
+    } finally {
+      setIsLoading(false);
     }
   }, []);
 
   const signup = useCallback(async (formData) => {
     setAuthError(null);
+    setIsLoading(true);
     try {
       const data = await authApi.signup(formData);
       return data;
@@ -131,6 +164,8 @@ export function AuthProvider({ children }) {
       const msg = extractErrorMessage(err);
       setAuthError(msg);
       throw new Error(msg, { cause: err });
+    } finally {
+      setIsLoading(false);
     }
   }, []);
 
@@ -140,8 +175,7 @@ export function AuthProvider({ children }) {
       try {
         await authApi.logout(refreshToken);
       } catch (err) {
-        // Silently continue local cleanup even if network fails
-        console.warn('Backend logout failed:', err);
+        console.warn('Backend logout encountered error (proceeding with local cleanup):', err);
       }
     }
 
@@ -153,14 +187,22 @@ export function AuthProvider({ children }) {
     setAccessToken(null);
     setUser(null);
     setRole('user');
+    setPermissions([]);
     setAuthError(null);
   }, []);
+
+  const hasPermission = useCallback((permissionName) => {
+    if (!permissionName) return true;
+    if (role === 'admin') return true;
+    return permissions.includes(permissionName);
+  }, [role, permissions]);
 
   const value = {
     user,
     accessToken,
     role,
-    setRole,
+    permissions,
+    hasPermission,
     isAuthenticated: Boolean(accessToken),
     isLoading,
     authError,

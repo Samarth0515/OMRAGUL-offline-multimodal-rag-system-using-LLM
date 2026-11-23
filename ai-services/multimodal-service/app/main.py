@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes.multimodal_routes import router as multimodal_router
 from app.config.settings import settings
@@ -10,6 +11,13 @@ app = FastAPI(
     description="Multimodal processing service for OMRAGUL"
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 app.include_router(multimodal_router)
 

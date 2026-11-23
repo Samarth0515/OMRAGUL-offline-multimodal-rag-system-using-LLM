@@ -1,92 +1,290 @@
-import { useState, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
-  FileText, Image, Music, Video, Volume2, Play,
-  Check, LayoutGrid,
+  FileText, Archive, RotateCcw, Trash2, CheckCircle2,
+  AlertCircle, RefreshCw, Play, Search
 } from 'lucide-react';
-
-const TABS = [
-  { id: 'ready',   label: 'Ready for Ingestion Submission', count: 5 },
-  { id: 'pending', label: 'Pending Admin Ingestion Review', count: 2 },
-  { id: 'history', label: 'Submission History',             count: 12 },
-];
+import { documentApi } from '../../api/services/documentApi';
+import { processingApi } from '../../api/services/processingApi';
+import { extractErrorMessage } from '../../api/client';
 
 const FORMAT_FILTERS = [
-  { id: 'all',   label: 'All Formats',      icon: LayoutGrid },
-  { id: 'text',  label: 'Text (PDF/DOCX)',  icon: FileText },
-  { id: 'image', label: 'Visual Assets',    icon: Image },
-  { id: 'audio', label: 'Audio Transcripts',icon: Music },
-  { id: 'video', label: 'Video Feeds',      icon: Video },
+  { id: 'all',   label: 'All Modalities' },
+  { id: 'text',  label: 'Documents (PDF/DOCX/TXT)' },
+  { id: 'image', label: 'Images (PNG/JPG)' },
+  { id: 'audio', label: 'Audio (MP3/WAV/FLAC)' },
+  { id: 'video', label: 'Video (MP4/MOV)' },
 ];
 
-const INITIAL_READY = [
-  { id: '1', name: 'Annual_Policy_2026.pdf', controller: 'Rahul Kumar', datetime: 'Today, 10:30', size: '1.2 MB', format: 'text', selected: true },
-  { id: '2', name: 'System_Architecture_Diagram.png', controller: 'Vikram Patel', datetime: 'Today, 11:15', size: '4.8 MB', format: 'image', selected: false },
-  { id: '3', name: 'Safety_Handbook.pdf', controller: 'Anjali Singh', datetime: 'Today, 09:15', size: '3.4 MB', format: 'text', selected: true },
-  { id: '4', name: 'Training_Module_Intro.mp4', controller: 'Rahul Kumar', datetime: 'Yesterday, 16:30', size: '85 MB', format: 'video', selected: false },
-  { id: '5', name: 'Call_Recording_UserStudy_02.wav', controller: 'Vikram Patel', datetime: 'Yesterday, 14:15', size: '12 MB', format: 'audio', selected: false },
-];
+function getCategory(ext, mime) {
+  const e = (ext || '').toLowerCase();
+  const m = (mime || '').toLowerCase();
+  if (e === 'pdf' || e === 'docx' || e === 'doc' || e === 'txt' || e === 'md' || m.includes('text') || m.includes('pdf')) return 'text';
+  if (e === 'png' || e === 'jpg' || e === 'jpeg' || e === 'bmp' || e === 'webp' || m.includes('image')) return 'image';
+  if (e === 'mp3' || e === 'wav' || e === 'flac' || e === 'ogg' || m.includes('audio')) return 'audio';
+  if (e === 'mp4' || e === 'mov' || e === 'avi' || m.includes('video')) return 'video';
+  return 'text';
+}
 
-const FORMAT_META = {
-  text:  { icon: FileText, bg: 'rgba(239,68,68,0.2)',  color: '#ef4444', IconCmp: FileText },
-  image: { icon: Image,    bg: 'rgba(16,185,129,0.2)', color: '#10b981', IconCmp: Image },
-  audio: { icon: Volume2,  bg: 'rgba(139,92,246,0.2)', color: '#a855f7', IconCmp: Volume2 },
-  video: { icon: Play,     bg: 'rgba(139,92,246,0.2)', color: '#a855f7', IconCmp: Play },
-};
+function formatBytes(bytes) {
+  if (!bytes) return '0 B';
+  const k = 1024;
+  const sizes = ['B', 'KB', 'MB', 'GB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
+}
 
 export default function RequestApproval() {
-  const [activeTab, setActiveTab] = useState('ready');
+  const [activeTab, setActiveTab] = useState('active'); // 'active' | 'pending' | 'archived'
   const [formatFilter, setFormatFilter] = useState('all');
-  const [readyDocs, setReadyDocs] = useState(INITIAL_READY);
-  const [submittedMessage, setSubmittedMessage] = useState(null);
+  const [search, setSearch] = useState('');
+  const [documents, setDocuments] = useState([]);
+  const [knowledgeBases, setKnowledgeBases] = useState([]);
+  const [selectedKbId, setSelectedKbId] = useState('');
+  const [selectedDocs, setSelectedDocs] = useState(new Set());
 
-  const filteredReady = useMemo(
-    () => readyDocs.filter((d) => formatFilter === 'all' || d.format === formatFilter),
-    [readyDocs, formatFilter]
+  const [loading, setLoading] = useState(true);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [success, setSuccess] = useState(null);
+
+  // Fetch Knowledge Bases and Documents
+  const handleReload = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      let kbs = knowledgeBases;
+      if (kbs.length === 0) {
+        kbs = await documentApi.getKnowledgeBases();
+        setKnowledgeBases(kbs || []);
+      }
+
+      const kbId = selectedKbId || (kbs && kbs.length > 0 ? kbs[0].id : null);
+      if (!kbId) {
+        setDocuments([]);
+        return;
+      }
+      setSelectedKbId(kbId);
+
+      const docs = await documentApi.getDocumentsByKnowledgeBase(kbId);
+      setDocuments(docs || []);
+      setSelectedDocs(new Set());
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    let ignore = false;
+    documentApi.getKnowledgeBases()
+      .then(async (kbs) => {
+        if (ignore) return;
+        setKnowledgeBases(kbs || []);
+        const kbId = selectedKbId || (kbs && kbs.length > 0 ? kbs[0].id : null);
+        if (!kbId) {
+          setDocuments([]);
+          return;
+        }
+        setSelectedKbId(kbId);
+        const docs = await documentApi.getDocumentsByKnowledgeBase(kbId);
+        if (ignore) return;
+        setDocuments(docs || []);
+        setSelectedDocs(new Set());
+      })
+      .catch((err) => {
+        if (!ignore) setError(extractErrorMessage(err));
+      })
+      .finally(() => {
+        if (!ignore) setLoading(false);
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [selectedKbId]);
+
+  // Tab counts
+  const activeDocs = useMemo(
+    () => documents.filter((d) => d.status === 'ACTIVE' || !d.status),
+    [documents]
+  );
+  const pendingDocs = useMemo(
+    () => documents.filter((d) => d.processingStatus === 'PENDING' || d.processingStatus === 'PROCESSING'),
+    [documents]
+  );
+  const archivedDocs = useMemo(
+    () => documents.filter((d) => d.status === 'ARCHIVED'),
+    [documents]
   );
 
-  const selectedCount = readyDocs.filter((d) => d.selected).length;
+  // Current tab items filtered by format and search
+  const displayedDocs = useMemo(() => {
+    let list = [];
+    if (activeTab === 'active') list = activeDocs;
+    else if (activeTab === 'pending') list = pendingDocs;
+    else if (activeTab === 'archived') list = archivedDocs;
+
+    return list.filter((doc) => {
+      const cat = getCategory(doc.fileExtension, doc.mimeType);
+      const matchesFormat = formatFilter === 'all' || cat === formatFilter;
+      const matchesSearch =
+        !search.trim() ||
+        (doc.name || '').toLowerCase().includes(search.toLowerCase()) ||
+        (doc.originalFilename || '').toLowerCase().includes(search.toLowerCase());
+      return matchesFormat && matchesSearch;
+    });
+  }, [activeTab, activeDocs, pendingDocs, archivedDocs, formatFilter, search]);
 
   const toggleSelect = (id) => {
-    setReadyDocs((prev) =>
-      prev.map((d) => (d.id === id ? { ...d, selected: !d.selected } : d))
-    );
+    setSelectedDocs((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   };
 
-  const clearSelected = () => {
-    setReadyDocs((prev) => prev.map((d) => ({ ...d, selected: false })));
+  const selectAll = () => {
+    if (selectedDocs.size === displayedDocs.length) {
+      setSelectedDocs(new Set());
+    } else {
+      setSelectedDocs(new Set(displayedDocs.map((d) => d.id)));
+    }
   };
 
-  const submitSelected = () => {
-    setSubmittedMessage(`${selectedCount} document(s) submitted to the Knowledge Base staging approval queue.`);
-    setReadyDocs((prev) => prev.map((d) => ({ ...d, selected: false })));
-    setTimeout(() => setSubmittedMessage(null), 5000);
+  // Archive a single document
+  const handleArchive = async (id) => {
+    setActionLoading(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      await documentApi.archiveDocument(id);
+      setSuccess('Document archived successfully.');
+      handleReload();
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Restore an archived document
+  const handleRestore = async (id) => {
+    setActionLoading(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      await documentApi.restoreDocument(id);
+      setSuccess('Document restored to active status.');
+      handleReload();
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Soft delete a document
+  const handleDelete = async (id) => {
+    if (!window.confirm('Are you sure you want to delete this document from the knowledge base?')) return;
+    setActionLoading(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      await documentApi.deleteDocument(id);
+      setSuccess('Document deleted successfully.');
+      handleReload();
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Trigger processing job for document
+  const handleReprocess = async (doc) => {
+    setActionLoading(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      await processingApi.createJob({
+        document_id: doc.id,
+        knowledge_base_id: selectedKbId,
+        idempotency_key: `reprocess_${doc.id}_${Date.now()}`,
+      });
+      setSuccess(`Ingestion pipeline job triggered for "${doc.name || doc.originalFilename}".`);
+      handleReload();
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Batch archive selected
+  const handleBatchArchive = async () => {
+    setActionLoading(true);
+    setError(null);
+    try {
+      for (const id of Array.from(selectedDocs)) {
+        await documentApi.archiveDocument(id);
+      }
+      setSuccess(`Archived ${selectedDocs.size} documents.`);
+      setSelectedDocs(new Set());
+      handleReload();
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   return (
     <div style={wrap}>
-      <div style={{ marginBottom: 16 }}>
-        <h2 style={{ fontWeight: 800, fontSize: 20, color: '#f1f5f9' }}>Ingestion Staging &amp; Admin Approval Queue</h2>
-        <p style={{ color: '#64748b', fontSize: 13, marginTop: 4 }}>
-          Staged multi-modal documents ready for validation and promotion to active knowledge bases
-        </p>
+      {/* Header */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <h2 style={{ fontWeight: 800, fontSize: 22, color: '#f1f5f9', letterSpacing: '-0.02em' }}>
+            Ingestion Staging &amp; Document Governance
+          </h2>
+          <p style={{ color: '#64748b', fontSize: 13, marginTop: 4 }}>
+            Manage indexed knowledge corpus, review pending extraction jobs, and govern document lifecycle
+          </p>
+        </div>
+
+        <button onClick={handleReload} style={refreshBtn} disabled={loading || actionLoading}>
+          <RefreshCw size={13} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} />
+          <span>{loading ? 'Refreshing...' : 'Sync Corpus'}</span>
+        </button>
       </div>
 
-      {submittedMessage && (
+      {error && (
+        <div style={errorBox}>
+          <AlertCircle size={15} color="#ef4444" style={{ flexShrink: 0 }} />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {success && (
         <div style={successBox}>
-          <Check size={16} color="#10b981" />
-          <span>{submittedMessage}</span>
+          <CheckCircle2 size={15} color="#10b981" style={{ flexShrink: 0 }} />
+          <span>{success}</span>
         </div>
       )}
 
       {/* Tabs */}
       <div style={tabBar}>
-        {TABS.map((t) => {
+        {[
+          { id: 'active',   label: 'Active Corpus', count: activeDocs.length },
+          { id: 'pending',  label: 'Pending Ingestion', count: pendingDocs.length },
+          { id: 'archived', label: 'Archived Documents', count: archivedDocs.length },
+        ].map((t) => {
           const active = activeTab === t.id;
           return (
             <button
               key={t.id}
-              type="button"
-              onClick={() => setActiveTab(t.id)}
+              onClick={() => { setActiveTab(t.id); setSelectedDocs(new Set()); }}
               style={{
                 ...tabBtn,
                 color: active ? '#f1f5f9' : '#64748b',
@@ -94,120 +292,195 @@ export default function RequestApproval() {
                 borderBottom: active ? '2px solid #7c3aed' : '2px solid transparent',
               }}
             >
-              {t.label} ({t.id === 'ready' ? readyDocs.length : t.count})
+              {t.label} ({t.count})
             </button>
           );
         })}
       </div>
 
-      {/* Format Filter Bar */}
-      {activeTab === 'ready' && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 18, flexWrap: 'wrap' }}>
-          <span style={{ fontSize: 12, fontWeight: 600, color: '#94a3b8' }}>Filter:</span>
+      {/* Filter and Search Bar */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {FORMAT_FILTERS.map((f) => {
             const active = formatFilter === f.id;
-            const Icon = f.icon;
             return (
               <button
                 key={f.id}
-                type="button"
                 onClick={() => setFormatFilter(f.id)}
                 style={{
-                  display: 'flex', alignItems: 'center', gap: 6,
-                  padding: '6px 12px', borderRadius: 99, fontSize: 12, fontWeight: 600,
-                  cursor: 'pointer',
-                  border: active ? 'none' : '1px solid rgba(255,255,255,0.1)',
-                  background: active ? '#7c3aed' : 'rgba(255,255,255,0.04)',
+                  ...filterPill,
+                  background: active ? '#7c3aed' : 'rgba(255,255,255,0.03)',
+                  borderColor: active ? '#7c3aed' : 'rgba(255,255,255,0.08)',
                   color: active ? '#fff' : '#94a3b8',
-                  transition: 'all 0.15s',
                 }}
               >
-                <Icon size={14} />
                 {f.label}
               </button>
             );
           })}
         </div>
-      )}
 
-      {/* Cards Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 14, paddingBottom: selectedCount > 0 ? 80 : 20 }}>
-        {filteredReady.map((doc) => {
-          const meta = FORMAT_META[doc.format] || FORMAT_META.text;
-          const Icon = meta.icon;
-          return (
-            <div
-              key={doc.id}
-              onClick={() => toggleSelect(doc.id)}
-              style={{
-                ...docCard,
-                borderColor: doc.selected ? '#7c3aed' : 'rgba(255,255,255,0.08)',
-                background: doc.selected ? 'rgba(124,58,237,0.1)' : 'rgba(255,255,255,0.03)',
-                cursor: 'pointer',
-              }}
-            >
-              <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
-                <div style={{
-                  width: 22, height: 22, borderRadius: 6, flexShrink: 0,
-                  border: doc.selected ? 'none' : '2px solid rgba(255,255,255,0.25)',
-                  background: doc.selected ? '#7c3aed' : 'transparent',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                }}>
-                  {doc.selected && <Check size={14} color="#fff" strokeWidth={3} />}
-                </div>
-
-                <div style={{
-                  width: 48, height: 48, borderRadius: 10, flexShrink: 0,
-                  background: meta.bg, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                }}>
-                  <Icon size={22} color={meta.color} />
-                </div>
-
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontWeight: 700, fontSize: 14, color: '#f1f5f9', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {doc.name}
-                  </div>
-                  <div style={{ fontSize: 11, color: '#64748b', marginTop: 3 }}>
-                    {doc.controller} · {doc.datetime} · {doc.size}
-                  </div>
-                  <span style={{
-                    fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 99,
-                    background: 'rgba(16,185,129,0.15)', color: '#10b981', display: 'inline-block', marginTop: 6,
-                  }}>
-                    Staged &amp; Verified
-                  </span>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Sticky Bottom Action Bar */}
-      {selectedCount > 0 && (
-        <div style={actionBar}>
-          <div style={{ fontSize: 13, color: '#94a3b8' }}>
-            <strong style={{ color: '#fff' }}>{selectedCount}</strong> document{selectedCount !== 1 ? 's' : ''} selected for promotion
-          </div>
-          <div style={{ display: 'flex', gap: 10 }}>
-            <button onClick={clearSelected} style={ghostBtn}>
-              Deselect All
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          {selectedDocs.size > 0 && activeTab === 'active' && (
+            <button onClick={handleBatchArchive} style={dangerActionBtn} disabled={actionLoading}>
+              <Archive size={13} /> Archive Selected ({selectedDocs.size})
             </button>
-            <button onClick={submitSelected} style={primaryBtn}>
-              Submit to Knowledge Base Ingestion
-            </button>
+          )}
+
+          <div style={searchWrap}>
+            <Search size={14} color="#64748b" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search documents..."
+              style={searchInput}
+            />
           </div>
         </div>
-      )}
+      </div>
+
+      {/* Documents Table */}
+      <div style={card}>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead>
+              <tr>
+                <th style={{ ...thStyle, width: 36, textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    checked={displayedDocs.length > 0 && selectedDocs.size === displayedDocs.length}
+                    onChange={selectAll}
+                    style={{ cursor: 'pointer' }}
+                  />
+                </th>
+                {['Document Name', 'Format', 'Size', 'Processing Status', 'Integrity (SHA-256)', 'Indexed Date', 'Actions'].map((h) => (
+                  <th key={h} style={thStyle}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {displayedDocs.length === 0 ? (
+                <tr>
+                  <td colSpan={8} style={{ padding: '36px', textAlign: 'center', color: '#64748b' }}>
+                    {loading ? 'Fetching corpus records...' : 'No documents found matching the selected filter.'}
+                  </td>
+                </tr>
+              ) : (
+                displayedDocs.map((doc) => {
+                  const isSelected = selectedDocs.has(doc.id);
+                  const ext = (doc.fileExtension || 'pdf').toUpperCase();
+                  const procStatus = doc.processingStatus || 'COMPLETED';
+                  const checksum = doc.checksum || 'N/A';
+
+                  return (
+                    <tr
+                      key={doc.id}
+                      style={{
+                        background: isSelected ? 'rgba(124,58,237,0.06)' : 'transparent',
+                        transition: 'background 0.15s',
+                      }}
+                    >
+                      <td style={{ ...tdStyle, textAlign: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelect(doc.id)}
+                          style={{ cursor: 'pointer' }}
+                        />
+                      </td>
+                      <td style={tdStyle}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <FileText size={16} color="#a5b4fc" style={{ flexShrink: 0 }} />
+                          <div>
+                            <div style={{ fontWeight: 600, color: '#f1f5f9' }}>{doc.name || doc.originalFilename}</div>
+                            <div style={{ fontSize: 11, color: '#64748b' }}>
+                              UUID: <code>{doc.id.slice(0, 8)}...</code>
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td style={tdStyle}>
+                        <span style={formatTag}>{ext}</span>
+                      </td>
+                      <td style={tdStyle}>{formatBytes(doc.fileSizeBytes)}</td>
+                      <td style={tdStyle}>
+                        <span style={{
+                          fontSize: 10, padding: '2px 8px', borderRadius: 99, fontWeight: 700,
+                          background: procStatus === 'COMPLETED' ? 'rgba(16,185,129,0.15)' : procStatus === 'FAILED' ? 'rgba(239,68,68,0.15)' : 'rgba(99,102,241,0.15)',
+                          color: procStatus === 'COMPLETED' ? '#10b981' : procStatus === 'FAILED' ? '#ef4444' : '#a5b4fc',
+                        }}>
+                          {procStatus}
+                        </span>
+                      </td>
+                      <td style={tdStyle}>
+                        <code style={{ fontSize: 11, color: '#94a3b8' }}>{checksum.slice(0, 10)}...</code>
+                      </td>
+                      <td style={tdStyle}>
+                        {doc.createdAt ? new Date(doc.createdAt).toLocaleDateString() : 'Today'}
+                      </td>
+                      <td style={tdStyle}>
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          <button
+                            onClick={() => handleReprocess(doc)}
+                            title="Re-run Ingestion Pipeline"
+                            style={iconBtn}
+                          >
+                            <Play size={12} fill="#a5b4fc" />
+                          </button>
+
+                          {activeTab !== 'archived' ? (
+                            <button
+                              onClick={() => handleArchive(doc.id)}
+                              title="Archive Document"
+                              style={iconBtn}
+                            >
+                              <Archive size={12} />
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => handleRestore(doc.id)}
+                              title="Restore Document to Active"
+                              style={iconBtnSuccess}
+                            >
+                              <RotateCcw size={12} />
+                            </button>
+                          )}
+
+                          <button
+                            onClick={() => handleDelete(doc.id)}
+                            title="Delete Document"
+                            style={iconBtnDanger}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   );
 }
 
-const wrap = { padding: '24px 28px', maxWidth: 1240, position: 'relative' };
-const tabBar = { display: 'flex', gap: 6, borderBottom: '1px solid rgba(255,255,255,0.08)', marginBottom: 18 };
-const tabBtn = { padding: '10px 16px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 13 };
-const docCard = { border: '1px solid rgba(255,255,255,0.08)', borderRadius: 14, padding: '16px', transition: 'all 0.15s' };
-const actionBar = { position: 'sticky', bottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 24px', background: '#161926', border: '1px solid rgba(124,58,237,0.4)', borderRadius: 14, boxShadow: '0 8px 32px rgba(0,0,0,0.6)', zIndex: 30 };
-const primaryBtn = { padding: '9px 20px', borderRadius: 8, border: 'none', background: 'linear-gradient(135deg,#7c3aed,#6366f1)', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer', boxShadow: '0 4px 14px rgba(124,58,237,0.3)' };
-const ghostBtn = { padding: '9px 16px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.15)', background: 'transparent', color: '#cbd5e1', fontSize: 13, cursor: 'pointer' };
-const successBox = { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 10, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.3)', color: '#86efac', fontSize: 12, marginBottom: 16 };
+const wrap = { padding: '24px 28px', maxWidth: 1240, display: 'flex', flexDirection: 'column', gap: 20 };
+const card = { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 16, padding: '20px' };
+const tabBar = { display: 'flex', gap: 20, borderBottom: '1px solid rgba(255,255,255,0.07)', paddingBottom: 4 };
+const tabBtn = { padding: '10px 4px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 13, transition: 'all 0.15s' };
+const filterPill = { padding: '5px 12px', borderRadius: 99, border: '1px solid', fontSize: 12, fontWeight: 600, cursor: 'pointer', transition: 'all 0.15s' };
+const searchWrap = { display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 8, padding: '6px 12px' };
+const searchInput = { background: 'none', border: 'none', outline: 'none', fontSize: 12, color: '#f1f5f9', width: 160 };
+const thStyle = { textAlign: 'left', padding: '10px 12px', background: 'rgba(255,255,255,0.04)', fontSize: 11, textTransform: 'uppercase', color: '#64748b' };
+const tdStyle = { padding: '12px', fontSize: 12, borderBottom: '1px solid rgba(255,255,255,0.05)', color: '#94a3b8' };
+const formatTag = { fontSize: 10, padding: '2px 7px', borderRadius: 6, background: 'rgba(255,255,255,0.06)', color: '#94a3b8', fontWeight: 600 };
+const iconBtn = { display: 'flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: 6, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', color: '#94a3b8', cursor: 'pointer' };
+const iconBtnSuccess = { display: 'flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: 6, background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.3)', color: '#34d399', cursor: 'pointer' };
+const iconBtnDanger = { display: 'flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: 6, background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', color: '#f87171', cursor: 'pointer' };
+const dangerActionBtn = { display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 8, background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', color: '#f87171', fontSize: 12, fontWeight: 600, cursor: 'pointer' };
+const refreshBtn = { display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#a5b4fc', fontSize: 12, fontWeight: 600, cursor: 'pointer' };
+const errorBox = { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 10, background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.25)', color: '#fca5a5', fontSize: 12 };
+const successBox = { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 10, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.25)', color: '#6ee7b7', fontSize: 12 };
