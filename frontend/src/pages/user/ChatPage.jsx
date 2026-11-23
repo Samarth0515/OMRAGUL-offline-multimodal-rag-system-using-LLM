@@ -1,332 +1,799 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import {
-  Bot, User, Send, Paperclip, Mic2, File, Image, Mic, Link2, Sparkles,
-  Info, RefreshCw,
+  Bot, User, Send, Mic, Square, Paperclip, X, Copy, Check,
+  AlertCircle, RefreshCw, Sparkles, FileText
 } from 'lucide-react';
-import { documentApi } from '../../api/services/documentApi';
 import { ragApi } from '../../api/services/ragApi';
-import { documents as fallbackDocs, initChatMessages } from '../../data/mockData';
+import { multimodalApi } from '../../api/services/multimodalApi';
+import { documentApi } from '../../api/services/documentApi';
 
-const AI_TEMPLATES = [
-  {
-    content: 'Based on the verified documents in the knowledge base, here is the synthesis:',
-    bullets: [
-      'The multi-service cluster uses Spring Boot 3.3 for Gateway and Identity with RS256 token verification.',
-      'Document chunking uses semantic boundary splitting with 1,536-dimensional FAISS HNSW embeddings.',
-      'Processing pipelines execute asynchronously with idempotency guarantees.',
-    ],
-    citations: [
-      { doc: 'Compliance_Report_2026.pdf', page: 2 },
-      { doc: 'Tech_Architecture.pdf',       page: 7 },
-    ],
-  },
-  {
-    content: 'Reviewing the latest ingested corporate and operational data:',
-    bullets: [
-      'Query response latency maintains an average of 43 ms across indexed collections.',
-      'Active document permissions enforce fine-grained object-level access control.',
-      'MinIO object storage backs binary artifacts with checksum verification.',
-    ],
-    citations: [
-      { doc: 'System_Architecture_Diagram.png', page: 1 },
-      { doc: 'Annual_Policy_2026.pdf',          page: 12 },
-    ],
-  },
-];
-
-let templateIndex = 0;
-const getNextResponse = () => {
-  const resp = AI_TEMPLATES[templateIndex % AI_TEMPLATES.length];
-  templateIndex += 1;
-  return resp;
-};
+const STORAGE_KEY = 'omnirag_active_chat_session';
 
 export default function ChatPage() {
-  const [messages, setMessages] = useState(initChatMessages);
+  const [messages, setMessages] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) return JSON.parse(saved);
+    } catch (e) {
+      void e;
+    }
+    return [
+      {
+        id: 'welcome',
+        role: 'assistant',
+        content: 'Hello! I am OMNIRAG, your offline multimodal intelligence assistant. Ask questions across your indexed knowledge corpus, or upload documents, images, and audio clips for retrieval.',
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      },
+    ];
+  });
+
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
-  const [activeDocs, setActiveDocs] = useState(fallbackDocs);
-  const [loadingDocs, setLoadingDocs] = useState(false);
-  const chatEndRef = useRef(null);
+  const [copiedId, setCopiedId] = useState(null);
 
+  // Voice recording state
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [voiceError, setVoiceError] = useState(null);
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const recordingTimerRef = useRef(null);
+
+  // File attachment state
+  const [attachment, setAttachment] = useState(null);
+  const [isProcessingAttachment, setIsProcessingAttachment] = useState(false);
+  const fileInputRef = useRef(null);
+
+  // Active corpus summary
+  const [corpusStats, setCorpusStats] = useState({ totalDocs: 0, loading: true });
+
+  const chatEndRef = useRef(null);
+  const textareaRef = useRef(null);
+
+  // Save messages to session storage
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(messages));
+    } catch (e) {
+      void e;
+    }
+  }, [messages]);
+
+  // Auto-scroll on new message
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isTyping]);
 
-  // Load real active documents from Knowledge Service
+  // Load real active document count
   useEffect(() => {
     let ignore = false;
     documentApi.getKnowledgeBases()
       .then(async (kbs) => {
         if (ignore) return;
         if (kbs && kbs.length > 0) {
-          const docs = await documentApi.getDocumentsByKnowledgeBase(kbs[0].id);
-          if (!ignore && docs && docs.length > 0) {
-            setActiveDocs(
-              docs.map((d) => ({
-                id: d.id,
-                name: d.name || d.originalFilename,
-                type: (d.fileExtension || 'pdf').toLowerCase(),
-                status: 'Processed',
-              }))
-            );
+          const stats = await documentApi.getKnowledgeBaseStatistics(kbs[0].id).catch(() => null);
+          if (!ignore && stats) {
+            setCorpusStats({
+              totalDocs: stats.totalDocuments || stats.total_documents || 0,
+              loading: false,
+            });
+          } else {
+            setCorpusStats({ totalDocs: 0, loading: false });
           }
+        } else {
+          setCorpusStats({ totalDocs: 0, loading: false });
         }
       })
       .catch(() => {
-        // Fall back gracefully
-      })
-      .finally(() => {
-        if (!ignore) {
-          setLoadingDocs(false);
-        }
+        if (!ignore) setCorpusStats({ totalDocs: 0, loading: false });
       });
 
-    return () => {
-      ignore = true;
-    };
+    return () => { ignore = true; };
   }, []);
 
-  const sendMessage = async () => {
-    if (!input.trim()) return;
+  // Handle Send Query to backend agent
+  const handleSend = useCallback(async (queryToSend) => {
+    const text = (queryToSend !== undefined ? queryToSend : input).trim();
+    if (!text && !attachment) return;
 
-    const userText = input.trim();
+    let fullPrompt = text;
+    if (attachment && attachment.extractedText) {
+      fullPrompt = text
+        ? `${text}\n\n[Context from attached ${attachment.name}]:\n${attachment.extractedText}`
+        : `Please analyze this attached content from ${attachment.name}:\n\n${attachment.extractedText}`;
+    }
+
+    const userMessageId = `user-${Date.now()}`;
     const userMsg = {
+      id: userMessageId,
       role: 'user',
-      content: userText,
+      content: text || `[Attached: ${attachment?.name}]`,
+      attachmentName: attachment?.name,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
-    setMessages((p) => [...p, userMsg]);
+    setMessages((prev) => [...prev, userMsg]);
     setInput('');
+    setAttachment(null);
     setIsTyping(true);
 
     try {
-      const [ragResults, agentResp] = await Promise.all([
-        ragApi.search(userText, 3).catch(() => null),
-        ragApi.chat(userText).catch(() => null),
-      ]);
+      // Call actual Agent Chat endpoint (which queries RAG internally)
+      const data = await ragApi.chat(fullPrompt);
 
-      let content = '';
-      let citations = [];
+      const assistantMsg = {
+        id: `asst-${Date.now()}`,
+        role: 'assistant',
+        content: data.response || 'No response returned from the model.',
+        sources: Array.isArray(data.sources) ? data.sources : [],
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
 
-      if (agentResp && agentResp.response) {
-        content = agentResp.response;
-      } else if (ragResults && ragResults.results && ragResults.results.length > 0) {
-        content = ragResults.results[0].document?.text || 'Found relevant context in indexed knowledge base.';
-      } else {
-        const template = getNextResponse();
-        content = template.content;
-      }
-
-      if (ragResults && ragResults.results && ragResults.results.length > 0) {
-        citations = ragResults.results.map((r, idx) => ({
-          doc: r.document?.document_id ? `doc-${r.document.document_id.substring(0, 8)}` : `Chunk #${idx + 1}`,
-          page: (r.document?.chunk_index ?? idx) + 1,
-        }));
-      }
-
-      setMessages((p) => [
-        ...p,
-        {
-          role: 'assistant',
-          content,
-          citations: citations.length > 0 ? citations : undefined,
-          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        },
-      ]);
-    } catch {
-      const template = getNextResponse();
-      setMessages((p) => [
-        ...p,
-        {
-          role: 'assistant',
-          ...template,
-          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        },
-      ]);
+      setMessages((prev) => [...prev, assistantMsg]);
+    } catch (err) {
+      const errorDetail = err.response?.data?.detail || err.response?.data?.message || err.message || 'Service unreachable';
+      const errorMsg = {
+        id: `err-${Date.now()}`,
+        role: 'assistant',
+        isError: true,
+        content: `Error retrieving response from OMNIRAG agent: ${errorDetail}`,
+        failedQuery: fullPrompt,
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+      setMessages((prev) => [...prev, errorMsg]);
     } finally {
       setIsTyping(false);
     }
+  }, [input, attachment]);
+
+  // Voice recording handlers
+  const startRecording = async () => {
+    setVoiceError(null);
+    audioChunksRef.current = [];
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mediaRecorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = mediaRecorder;
+
+      mediaRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      mediaRecorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop());
+        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/wav' });
+        await handleAudioTranscription(audioBlob);
+      };
+
+      mediaRecorder.start();
+      setIsRecording(true);
+      setRecordingSeconds(0);
+      recordingTimerRef.current = setInterval(() => {
+        setRecordingSeconds((s) => s + 1);
+      }, 1000);
+    } catch (err) {
+      setVoiceError('Microphone access denied or unavailable: ' + err.message);
+      setIsRecording(false);
+    }
+  };
+
+  const stopRecording = () => {
+    if (mediaRecorderRef.current && isRecording) {
+      clearInterval(recordingTimerRef.current);
+      mediaRecorderRef.current.stop();
+      setIsRecording(false);
+    }
+  };
+
+  const cancelRecording = () => {
+    if (mediaRecorderRef.current && isRecording) {
+      clearInterval(recordingTimerRef.current);
+      mediaRecorderRef.current.stream?.getTracks().forEach((t) => t.stop());
+      audioChunksRef.current = [];
+      setIsRecording(false);
+      setRecordingSeconds(0);
+    }
+  };
+
+  const handleAudioTranscription = async (blob) => {
+    setIsTranscribing(true);
+    try {
+      const file = new File([blob], 'voice_input.wav', { type: 'audio/wav' });
+      const data = await multimodalApi.transcribeAudio(file);
+      if (data && data.text) {
+        setInput((prev) => (prev ? `${prev} ${data.text.trim()}` : data.text.trim()));
+      } else {
+        setVoiceError('No speech recognized in audio recording.');
+      }
+    } catch (err) {
+      setVoiceError('Speech transcription error: ' + (err.message || 'Service unavailable'));
+    } finally {
+      setIsTranscribing(false);
+      setRecordingSeconds(0);
+    }
+  };
+
+  // Attachment handling
+  const handleAttachmentSelect = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setIsProcessingAttachment(true);
+    try {
+      let extractedText = '';
+      if (file.type === 'application/pdf' || file.name.endsWith('.pdf')) {
+        const res = await multimodalApi.extractPdf(file);
+        extractedText = res.text || '';
+      } else if (file.type.startsWith('image/')) {
+        const res = await multimodalApi.extractOcr(file);
+        extractedText = res.text || '';
+      } else if (file.type.startsWith('audio/')) {
+        const res = await multimodalApi.transcribeAudio(file);
+        extractedText = res.text || '';
+      } else if (file.type.startsWith('text/') || file.name.endsWith('.txt') || file.name.endsWith('.md')) {
+        extractedText = await file.text();
+      }
+
+      setAttachment({
+        name: file.name,
+        size: (file.size / 1024).toFixed(1) + ' KB',
+        type: file.type,
+        extractedText,
+      });
+    } catch (err) {
+      alert('Could not extract text from file: ' + err.message);
+    } finally {
+      setIsProcessingAttachment(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  // Copy message text
+  const handleCopy = (id, text) => {
+    navigator.clipboard.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  // New Chat action
+  const handleNewChat = () => {
+    const reset = [
+      {
+        id: `welcome-${Date.now()}`,
+        role: 'assistant',
+        content: 'New chat session started. Ask any question about your indexed documents.',
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      },
+    ];
+    setMessages(reset);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(reset));
   };
 
   return (
-    <div style={{ display: 'flex', height: '100%', overflow: 'hidden' }}>
-      {/* ── ACTIVE CONTEXT PANEL ────────────────────────────────────────── */}
-      <aside style={contextPanel}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, padding: '0 4px' }}>
-          <span style={contextLabel}>Active Corpus Context</span>
-          {loadingDocs && <RefreshCw size={11} style={{ animation: 'spin 1s linear infinite' }} color="#64748b" />}
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {activeDocs.slice(0, 8).map((doc) => (
-            <div key={doc.id} style={docChip}>
-              <div style={docChipIcon(doc.type)}>
-                <DocTypeIcon type={doc.type} size={12} />
-              </div>
-              <span style={docChipName}>{doc.name}</span>
-            </div>
-          ))}
-        </div>
-
-        <div style={contextCard}>
-          <div style={{ fontSize: 11, color: '#a5b4fc', fontWeight: 700, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 5 }}>
-            <Sparkles size={11} /> FAISS HNSW Vector Store
-          </div>
-          <div style={{ fontSize: 11, color: '#64748b', lineHeight: 1.5 }}>
-            {activeDocs.length} Active Documents<br />
-            Top-k: 5 Chunks · Threshold: 0.75<br />
-            1,536 Embedding Dimensions
-          </div>
-        </div>
-      </aside>
-
-      {/* ── CHAT MAIN AREA ──────────────────────────────────────────────── */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        {/* Gateway Architecture Notice Banner */}
-        <div style={gatewayNoticeBar}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Info size={14} color="#38bdf8" />
-            <span style={{ fontSize: 12, color: '#94a3b8' }}>
-              <strong style={{ color: '#e0f2fe' }}>OMNI-RAG Intelligence:</strong> Grounded multi-modal retrieval powered by Knowledge &amp; Processing Services.
-            </span>
-          </div>
-
+    <div style={{
+      display: 'flex',
+      flexDirection: 'column',
+      height: '100%',
+      background: 'var(--bg-base, #05050a)',
+      color: 'var(--text-primary, #f1f5f9)',
+      position: 'relative',
+    }}>
+      {/* Top Banner / Corpus Info */}
+      <div style={{
+        padding: '10px 20px',
+        borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        background: 'rgba(13, 13, 21, 0.6)',
+        fontSize: 12,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{
-            fontSize: 10, padding: '2px 8px', borderRadius: 99,
-            background: 'rgba(16,185,129,0.15)', color: '#10b981', fontWeight: 700,
-          }}>
-            HNSW Ready
+            width: 8,
+            height: 8,
+            borderRadius: '50%',
+            background: '#10b981',
+            display: 'inline-block',
+            boxShadow: '0 0 8px #10b981',
+          }} />
+          <span style={{ color: '#cbd5e1', fontWeight: 600 }}>Active Knowledge Corpus</span>
+          <span style={{ color: '#64748b' }}>•</span>
+          <span style={{ color: '#94a3b8' }}>
+            {corpusStats.loading ? 'Checking indexed assets...' : `${corpusStats.totalDocs} indexed document(s)`}
           </span>
         </div>
 
-        {/* Message Stream */}
-        <div style={messageList}>
-          {messages.map((msg, i) => (
-            <MessageBubble key={i} msg={msg} />
-          ))}
+        <button
+          type="button"
+          onClick={handleNewChat}
+          style={{
+            background: 'rgba(255, 255, 255, 0.05)',
+            border: '1px solid rgba(255, 255, 255, 0.1)',
+            color: '#c084fc',
+            padding: '5px 12px',
+            borderRadius: 8,
+            fontSize: 12,
+            fontWeight: 600,
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+          }}
+        >
+          <Sparkles size={13} /> New Chat
+        </button>
+      </div>
 
-          {isTyping && (
-            <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-              <Avatar isAI />
-              <div style={aiBubble}>
-                <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-                  {[0, 1, 2].map((i) => (
-                    <span
-                      key={i}
+      {/* Voice Error Banner */}
+      {voiceError && (
+        <div style={{
+          padding: '8px 16px',
+          background: 'rgba(239, 68, 68, 0.15)',
+          borderBottom: '1px solid rgba(239, 68, 68, 0.3)',
+          color: '#fca5a5',
+          fontSize: 12,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        }}>
+          <span>{voiceError}</span>
+          <button type="button" onClick={() => setVoiceError(null)} style={{ background: 'none', border: 'none', color: '#fca5a5', cursor: 'pointer' }}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* Message Feed */}
+      <div style={{
+        flex: 1,
+        overflowY: 'auto',
+        padding: '24px 20px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 20,
+      }}>
+        {messages.map((msg) => {
+          const isUser = msg.role === 'user';
+          const isError = msg.isError;
+
+          return (
+            <div
+              key={msg.id}
+              style={{
+                display: 'flex',
+                gap: 14,
+                alignSelf: isUser ? 'flex-end' : 'flex-start',
+                maxWidth: isUser ? '80%' : '85%',
+              }}
+            >
+              {!isUser && (
+                <div style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 10,
+                  background: isError ? 'rgba(239, 68, 68, 0.2)' : 'linear-gradient(135deg, #7c3aed, #a855f7)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                  marginTop: 2,
+                }}>
+                  {isError ? <AlertCircle size={18} color="#ef4444" /> : <Bot size={18} color="#fff" />}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{
+                  padding: '14px 18px',
+                  borderRadius: 14,
+                  background: isUser
+                    ? 'linear-gradient(135deg, #6366f1 0%, #7c3aed 100%)'
+                    : isError
+                    ? 'rgba(239, 68, 68, 0.08)'
+                    : 'rgba(255, 255, 255, 0.03)',
+                  border: isError
+                    ? '1px solid rgba(239, 68, 68, 0.25)'
+                    : isUser
+                    ? 'none'
+                    : '1px solid rgba(255, 255, 255, 0.06)',
+                  color: isError ? '#fca5a5' : '#f8fafc',
+                  fontSize: 14,
+                  lineHeight: 1.6,
+                  whiteSpace: 'pre-wrap',
+                  boxShadow: isUser ? '0 4px 14px rgba(99, 102, 241, 0.25)' : 'none',
+                }}>
+                  {msg.attachmentName && (
+                    <div style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      background: 'rgba(0, 0, 0, 0.2)',
+                      padding: '4px 8px',
+                      borderRadius: 6,
+                      marginBottom: 8,
+                      fontSize: 12,
+                      color: '#e2e8f0',
+                    }}>
+                      <Paperclip size={12} /> {msg.attachmentName}
+                    </div>
+                  )}
+
+                  <div>{msg.content}</div>
+
+                  {/* Grounded Sources / Citations */}
+                  {Array.isArray(msg.sources) && msg.sources.length > 0 && (
+                    <div style={{
+                      marginTop: 12,
+                      paddingTop: 10,
+                      borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+                      fontSize: 12,
+                    }}>
+                      <span style={{ fontWeight: 700, color: '#a78bfa', display: 'block', marginBottom: 4 }}>
+                        Retrieved Sources:
+                      </span>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        {msg.sources.map((src, sIdx) => (
+                          <span
+                            key={sIdx}
+                            style={{
+                              background: 'rgba(124, 58, 237, 0.15)',
+                              border: '1px solid rgba(124, 58, 237, 0.3)',
+                              color: '#c084fc',
+                              padding: '2px 8px',
+                              borderRadius: 6,
+                              fontSize: 11,
+                            }}
+                          >
+                            {typeof src === 'string' ? src : src.title || src.doc_id || `Source #${sIdx + 1}`}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Retry action for error messages */}
+                  {isError && msg.failedQuery && (
+                    <button
+                      type="button"
+                      onClick={() => handleSend(msg.failedQuery)}
                       style={{
-                        width: 6, height: 6, borderRadius: '50%',
-                        background: '#7c3aed', display: 'inline-block',
-                        animation: `bounce 1s ${i * 0.15}s infinite`,
+                        marginTop: 10,
+                        background: 'rgba(239, 68, 68, 0.2)',
+                        border: '1px solid rgba(239, 68, 68, 0.4)',
+                        color: '#fca5a5',
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        fontSize: 12,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
                       }}
-                    />
-                  ))}
+                    >
+                      <RefreshCw size={12} /> Retry Query
+                    </button>
+                  )}
+                </div>
+
+                <div style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  fontSize: 11,
+                  color: '#64748b',
+                  padding: '0 4px',
+                  alignSelf: isUser ? 'flex-end' : 'flex-start',
+                }}>
+                  <span>{msg.time}</span>
+                  {!isUser && !isError && (
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(msg.id, msg.content)}
+                      title="Copy response"
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: copiedId === msg.id ? '#10b981' : '#64748b',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        padding: 0,
+                      }}
+                    >
+                      {copiedId === msg.id ? <Check size={12} /> : <Copy size={12} />}
+                      <span>{copiedId === msg.id ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {isUser && (
+                <div style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 10,
+                  background: 'rgba(255, 255, 255, 0.08)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                  marginTop: 2,
+                }}>
+                  <User size={18} color="#94a3b8" />
+                </div>
+              )}
             </div>
-          )}
+          );
+        })}
 
-          <div ref={chatEndRef} />
-        </div>
-
-        {/* Input Bar */}
-        <div style={inputWrap}>
-          <div style={inputBox}>
-            <input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && sendMessage()}
-              placeholder="Ask a question grounded in your documents..."
-              style={inputField}
-            />
-            <Paperclip size={15} color="#64748b" style={{ cursor: 'pointer' }} />
-            <Mic2 size={15} color="#64748b" style={{ cursor: 'pointer' }} />
+        {/* Typing / Thinking Indicator */}
+        {isTyping && (
+          <div style={{ display: 'flex', gap: 14, alignSelf: 'flex-start' }}>
+            <div style={{
+              width: 34,
+              height: 34,
+              borderRadius: 10,
+              background: 'linear-gradient(135deg, #7c3aed, #a855f7)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}>
+              <Bot size={18} color="#fff" />
+            </div>
+            <div style={{
+              padding: '12px 18px',
+              borderRadius: 14,
+              background: 'rgba(255, 255, 255, 0.03)',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              color: '#a78bfa',
+              fontSize: 13,
+            }}>
+              <span className="spin" style={{ display: 'inline-block' }}>⟳</span>
+              <span>Searching knowledge base and reasoning...</span>
+            </div>
           </div>
-          <button onClick={sendMessage} style={sendBtn} title="Send query">
-            <Send size={15} color="#fff" />
+        )}
+
+        <div ref={chatEndRef} />
+      </div>
+
+      {/* Composer Container */}
+      <div style={{
+        padding: '16px 20px',
+        background: 'rgba(13, 13, 21, 0.95)',
+        borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+      }}>
+        {/* Attachment Chip Preview */}
+        {attachment && (
+          <div style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '6px 12px',
+            background: 'rgba(124, 58, 237, 0.15)',
+            border: '1px solid rgba(124, 58, 237, 0.3)',
+            borderRadius: 8,
+            marginBottom: 10,
+            fontSize: 12,
+            color: '#e2e8f0',
+          }}>
+            <FileText size={14} color="#c084fc" />
+            <span style={{ fontWeight: 600 }}>{attachment.name}</span>
+            <span style={{ color: '#94a3b8' }}>({attachment.size})</span>
+            <button
+              type="button"
+              onClick={() => setAttachment(null)}
+              style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 0 }}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        {/* Recording active bar */}
+        {isRecording && (
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '8px 14px',
+            background: 'rgba(239, 68, 68, 0.15)',
+            border: '1px solid rgba(239, 68, 68, 0.3)',
+            borderRadius: 10,
+            marginBottom: 10,
+            fontSize: 13,
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{
+                width: 10,
+                height: 10,
+                borderRadius: '50%',
+                background: '#ef4444',
+                animation: 'pulse 1s infinite',
+              }} />
+              <span style={{ color: '#fca5a5', fontWeight: 600 }}>
+                Listening... {recordingSeconds}s
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                onClick={stopRecording}
+                style={{
+                  background: '#ef4444',
+                  color: '#fff',
+                  border: 'none',
+                  padding: '4px 12px',
+                  borderRadius: 6,
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                }}
+              >
+                <Square size={12} fill="#fff" /> Done
+              </button>
+              <button
+                type="button"
+                onClick={cancelRecording}
+                style={{
+                  background: 'transparent',
+                  color: '#94a3b8',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  padding: '4px 10px',
+                  borderRadius: 6,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isTranscribing && (
+          <div style={{
+            padding: '6px 12px',
+            background: 'rgba(99, 102, 241, 0.15)',
+            border: '1px solid rgba(99, 102, 241, 0.3)',
+            borderRadius: 8,
+            marginBottom: 10,
+            fontSize: 12,
+            color: '#a5b4fc',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+          }}>
+            <span className="spin">⟳</span>
+            <span>Transcribing speech using offline Whisper AI model...</span>
+          </div>
+        )}
+
+        {/* Input box */}
+        <div style={{
+          display: 'flex',
+          alignItems: 'flex-end',
+          gap: 10,
+          background: 'rgba(255, 255, 255, 0.04)',
+          border: '1px solid rgba(255, 255, 255, 0.1)',
+          borderRadius: 14,
+          padding: '8px 12px',
+          boxShadow: '0 4px 20px rgba(0, 0, 0, 0.2)',
+        }}>
+          {/* File attach button */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            onChange={handleAttachmentSelect}
+            style={{ display: 'none' }}
+            accept=".pdf,.png,.jpg,.jpeg,.txt,.wav,.mp3,.flac"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isProcessingAttachment}
+            title="Attach document, image, or audio"
+            style={{
+              background: 'none',
+              border: 'none',
+              color: '#94a3b8',
+              cursor: 'pointer',
+              padding: 6,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Paperclip size={18} />
+          </button>
+
+          {/* Voice Mic Button */}
+          <button
+            type="button"
+            onClick={isRecording ? stopRecording : startRecording}
+            disabled={isTranscribing}
+            title={isRecording ? 'Stop recording' : 'Speak your query'}
+            style={{
+              background: isRecording ? '#ef4444' : 'none',
+              border: 'none',
+              color: isRecording ? '#fff' : '#94a3b8',
+              cursor: 'pointer',
+              padding: 6,
+              borderRadius: 8,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              transition: 'all 0.15s',
+            }}
+          >
+            <Mic size={18} color={isRecording ? '#fff' : '#94a3b8'} />
+          </button>
+
+          {/* Text input */}
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleSend();
+              }
+            }}
+            placeholder={isRecording ? 'Listening...' : 'Ask a question across your documents... (Shift+Enter for newline)'}
+            style={{
+              flex: 1,
+              background: 'transparent',
+              border: 'none',
+              color: '#f8fafc',
+              fontSize: 14,
+              resize: 'none',
+              outline: 'none',
+              padding: '6px 4px',
+              maxHeight: 120,
+              fontFamily: 'inherit',
+            }}
+          />
+
+          {/* Send button */}
+          <button
+            type="button"
+            onClick={() => handleSend()}
+            disabled={isTyping || (!input.trim() && !attachment)}
+            style={{
+              background: (input.trim() || attachment) && !isTyping
+                ? 'linear-gradient(135deg, #7c3aed, #6366f1)'
+                : 'rgba(255, 255, 255, 0.05)',
+              border: 'none',
+              color: (input.trim() || attachment) && !isTyping ? '#fff' : '#64748b',
+              cursor: (input.trim() || attachment) && !isTyping ? 'pointer' : 'default',
+              padding: '8px 14px',
+              borderRadius: 10,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 13,
+              fontWeight: 700,
+              transition: 'all 0.15s',
+            }}
+          >
+            <Send size={15} />
           </button>
         </div>
       </div>
     </div>
   );
 }
-
-function MessageBubble({ msg }) {
-  const isUser = msg.role === 'user';
-  return (
-    <div style={{
-      display: 'flex', gap: 12,
-      flexDirection: isUser ? 'row-reverse' : 'row',
-      alignItems: 'flex-start',
-    }}>
-      <Avatar isAI={!isUser} />
-
-      <div style={{ maxWidth: '72%' }}>
-        <div style={isUser ? userBubble : aiBubble}>
-          <p style={{ margin: 0, fontSize: 13, lineHeight: 1.7 }}>{msg.content}</p>
-
-          {msg.bullets && (
-            <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 13, lineHeight: 1.7, color: '#cbd5e1' }}>
-              {msg.bullets.map((b, i) => <li key={i}>{b}</li>)}
-            </ul>
-          )}
-
-          {msg.citations && (
-            <div style={{ marginTop: 10, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {msg.citations.map((c, i) => (
-                <div key={i} style={citationChip}>
-                  <Link2 size={10} color="#c084fc" />
-                  <span>{c.doc} · p.{c.page}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div style={{
-          fontSize: 10, color: '#64748b', marginTop: 4,
-          textAlign: isUser ? 'right' : 'left',
-        }}>
-          {msg.time}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function Avatar({ isAI }) {
-  return (
-    <div style={{
-      width: 30, height: 30, borderRadius: '50%', flexShrink: 0,
-      background: isAI ? 'rgba(124,58,237,0.2)' : 'linear-gradient(135deg,#7c3aed,#6366f1)',
-      border: isAI ? '1px solid rgba(124,58,237,0.4)' : 'none',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-    }}>
-      {isAI ? <Bot size={15} color="#c084fc" /> : <User size={14} color="#fff" />}
-    </div>
-  );
-}
-
-function DocTypeIcon({ type, size = 13 }) {
-  if (type === 'pdf')   return <File  size={size} color="#ef4444" />;
-  if (type === 'audio') return <Mic   size={size} color="#8b5cf6" />;
-  if (type === 'video') return <File  size={size} color="#0369a1" />;
-  return <Image size={size} color="#10b981" />;
-}
-
-const contextPanel = { width: 230, flexShrink: 0, borderRight: '1px solid rgba(255,255,255,0.06)', padding: 14, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 };
-const contextLabel = { fontSize: 10, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em' };
-const docChip = { display: 'flex', alignItems: 'center', gap: 8, padding: '7px 9px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' };
-const docChipIcon = (type) => ({ width: 24, height: 24, borderRadius: 6, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: type === 'pdf' ? 'rgba(239,68,68,0.12)' : 'rgba(124,58,237,0.12)' });
-const docChipName = { fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#cbd5e1' };
-const contextCard = { marginTop: 16, padding: '12px', borderRadius: 10, background: 'rgba(99,102,241,0.06)', border: '1px solid rgba(99,102,241,0.15)' };
-const gatewayNoticeBar = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 24px', borderBottom: '1px solid rgba(255,255,255,0.06)', background: 'rgba(255,255,255,0.015)', flexShrink: 0 };
-const messageList = { flex: 1, overflowY: 'auto', padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 18 };
-const inputWrap = { padding: '14px 24px', borderTop: '1px solid rgba(255,255,255,0.06)', display: 'flex', gap: 10, alignItems: 'center' };
-const inputBox = { flex: 1, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 12, padding: '10px 14px', display: 'flex', gap: 10, alignItems: 'center' };
-const inputField = { flex: 1, background: 'none', border: 'none', outline: 'none', color: '#f1f5f9', fontSize: 13 };
-const sendBtn = { width: 40, height: 40, borderRadius: 10, border: 'none', flexShrink: 0, background: 'linear-gradient(135deg,#7c3aed,#6366f1)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' };
-const userBubble = { background: 'linear-gradient(135deg, rgba(124,58,237,0.3), rgba(99,102,241,0.3))', border: '1px solid rgba(168,85,247,0.4)', borderRadius: '16px 4px 16px 16px', padding: '12px 16px', color: '#f1f5f9' };
-const aiBubble = { background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '4px 16px 16px 16px', padding: '12px 16px', color: '#e2e8f0' };
-const citationChip = { display: 'flex', alignItems: 'center', gap: 5, background: 'rgba(124,58,237,0.12)', border: '1px solid rgba(124,58,237,0.3)', borderRadius: 6, padding: '2px 8px', fontSize: 11, color: '#c084fc' };

@@ -1,83 +1,60 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
-  File, Check, Star, Sparkles, RefreshCw, AlertCircle,
-  Archive, RotateCcw, Clock,
+  FileText, RefreshCw, AlertCircle,
+  Archive, RotateCcw, Trash2, Play, Search, CheckCircle2
 } from 'lucide-react';
 import { documentApi } from '../../api/services/documentApi';
+import { processingApi } from '../../api/services/processingApi';
 import { extractErrorMessage } from '../../api/client';
-import { documents as fallbackDocs, ocrText, docChunks } from '../../data/mockData';
+
+function formatBytes(bytes) {
+  if (!bytes) return '0 B';
+  const k = 1024;
+  const sizes = ['B', 'KB', 'MB', 'GB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
+}
 
 export default function AdminDocuments() {
-  const [documents, setDocuments] = useState(fallbackDocs);
-  const [activeDoc, setActiveDoc] = useState(fallbackDocs[0]);
-  const [tab, setTab] = useState('ocr'); // 'ocr' | 'chunks' | 'matches'
+  const [knowledgeBases, setKnowledgeBases] = useState([]);
+  const [selectedKbId, setSelectedKbId] = useState('');
+  const [documents, setDocuments] = useState([]);
+  const [selectedDoc, setSelectedDoc] = useState(null);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'ACTIVE' | 'ARCHIVED'
+
   const [loading, setLoading] = useState(true);
+  const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [actionSuccess, setActionSuccess] = useState(null);
-
-  useEffect(() => {
-    let ignore = false;
-    documentApi.getKnowledgeBases()
-      .then(async (kbs) => {
-        if (ignore) return;
-        if (kbs && kbs.length > 0) {
-          const kbDocs = await documentApi.getDocumentsByKnowledgeBase(kbs[0].id);
-          if (!ignore && kbDocs && kbDocs.length > 0) {
-            const mapped = kbDocs.map((d) => ({
-              id: d.id,
-              name: d.name || d.originalFilename,
-              type: (d.fileExtension || 'pdf').toLowerCase(),
-              size: d.fileSizeBytes ? `${(d.fileSizeBytes / (1024 * 1024)).toFixed(1)} MB` : '1.5 MB',
-              status: d.processingStatus === 'COMPLETED' ? 'Processed' : d.processingStatus || 'Processed',
-              chunks: 24,
-              embeddings: '1,536',
-              date: d.createdAt ? new Date(d.createdAt).toLocaleDateString() : 'Today',
-              raw: d,
-            }));
-            setDocuments(mapped);
-            setActiveDoc(mapped[0]);
-          }
-        }
-      })
-      .catch((err) => {
-        if (!ignore) {
-          setError(extractErrorMessage(err));
-        }
-      })
-      .finally(() => {
-        if (!ignore) {
-          setLoading(false);
-        }
-      });
-
-    return () => {
-      ignore = true;
-    };
-  }, []);
+  const [success, setSuccess] = useState(null);
 
   const handleSync = async () => {
     setLoading(true);
     setError(null);
     try {
-      const kbs = await documentApi.getKnowledgeBases();
-      if (kbs && kbs.length > 0) {
-        const kbDocs = await documentApi.getDocumentsByKnowledgeBase(kbs[0].id);
-        if (kbDocs && kbDocs.length > 0) {
-          const mapped = kbDocs.map((d) => ({
-            id: d.id,
-            name: d.name || d.originalFilename,
-            type: (d.fileExtension || 'pdf').toLowerCase(),
-            size: d.fileSizeBytes ? `${(d.fileSizeBytes / (1024 * 1024)).toFixed(1)} MB` : '1.5 MB',
-            status: d.processingStatus === 'COMPLETED' ? 'Processed' : d.processingStatus || 'Processed',
-            chunks: 24,
-            embeddings: '1,536',
-            date: d.createdAt ? new Date(d.createdAt).toLocaleDateString() : 'Today',
-            raw: d,
-          }));
-          setDocuments(mapped);
-          setActiveDoc(mapped[0]);
-        }
+      let kbs = knowledgeBases;
+      if (kbs.length === 0) {
+        kbs = await documentApi.getKnowledgeBases();
+        setKnowledgeBases(kbs || []);
       }
+
+      const kbId = selectedKbId || (kbs && kbs.length > 0 ? kbs[0].id : null);
+      if (!kbId) {
+        setDocuments([]);
+        return;
+      }
+      setSelectedKbId(kbId);
+
+      const docs = await documentApi.getDocumentsByKnowledgeBase(kbId);
+      setDocuments(docs || []);
+      setSelectedDoc((prev) => {
+        if (!prev && docs && docs.length > 0) return docs[0];
+        if (prev) {
+          const refreshed = (docs || []).find((d) => d.id === prev.id);
+          return refreshed || prev;
+        }
+        return null;
+      });
     } catch (err) {
       setError(extractErrorMessage(err));
     } finally {
@@ -85,282 +62,368 @@ export default function AdminDocuments() {
     }
   };
 
-  const handleArchive = async (docId) => {
-    setActionSuccess(null);
+  useEffect(() => {
+    let ignore = false;
+    documentApi.getKnowledgeBases()
+      .then(async (kbs) => {
+        if (ignore) return;
+        setKnowledgeBases(kbs || []);
+        const kbId = selectedKbId || (kbs && kbs.length > 0 ? kbs[0].id : null);
+        if (!kbId) {
+          setDocuments([]);
+          return;
+        }
+        setSelectedKbId(kbId);
+        const docs = await documentApi.getDocumentsByKnowledgeBase(kbId);
+        if (ignore) return;
+        setDocuments(docs || []);
+        setSelectedDoc((prev) => {
+          if (!prev && docs && docs.length > 0) return docs[0];
+          if (prev) {
+            const refreshed = (docs || []).find((d) => d.id === prev.id);
+            return refreshed || prev;
+          }
+          return null;
+        });
+      })
+      .catch((err) => {
+        if (!ignore) setError(extractErrorMessage(err));
+      })
+      .finally(() => {
+        if (!ignore) setLoading(false);
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [selectedKbId]);
+
+  const filteredDocs = useMemo(() => {
+    return documents.filter((d) => {
+      const matchesStatus =
+        statusFilter === 'ALL' ||
+        (statusFilter === 'ACTIVE' && (d.status === 'ACTIVE' || !d.status)) ||
+        (statusFilter === 'ARCHIVED' && d.status === 'ARCHIVED');
+
+      const matchesSearch =
+        !search.trim() ||
+        (d.name || '').toLowerCase().includes(search.toLowerCase()) ||
+        (d.originalFilename || '').toLowerCase().includes(search.toLowerCase()) ||
+        d.id.toLowerCase().includes(search.toLowerCase());
+
+      return matchesStatus && matchesSearch;
+    });
+  }, [documents, statusFilter, search]);
+
+  const handleArchive = async (id) => {
+    setActionLoading(true);
+    setError(null);
+    setSuccess(null);
     try {
-      await documentApi.archiveDocument(docId);
-      setActionSuccess('Document archived successfully.');
-      setDocuments((prev) =>
-        prev.map((d) => (d.id === docId ? { ...d, status: 'Archived' } : d))
-      );
+      await documentApi.archiveDocument(id);
+      setSuccess('Document archived successfully.');
+      handleSync();
     } catch (err) {
       setError(extractErrorMessage(err));
+    } finally {
+      setActionLoading(false);
     }
   };
 
-  const handleRestore = async (docId) => {
-    setActionSuccess(null);
+  const handleRestore = async (id) => {
+    setActionLoading(true);
+    setError(null);
+    setSuccess(null);
     try {
-      await documentApi.restoreDocument(docId);
-      setActionSuccess('Document restored to active status.');
-      setDocuments((prev) =>
-        prev.map((d) => (d.id === docId ? { ...d, status: 'Processed' } : d))
-      );
+      await documentApi.restoreDocument(id);
+      setSuccess('Document restored to active status.');
+      handleSync();
     } catch (err) {
       setError(extractErrorMessage(err));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDelete = async (id) => {
+    if (!window.confirm('Are you sure you want to delete this document from the knowledge base?')) return;
+    setActionLoading(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      await documentApi.deleteDocument(id);
+      setSuccess('Document soft-deleted.');
+      if (selectedDoc?.id === id) setSelectedDoc(null);
+      handleSync();
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleReindex = async (doc) => {
+    setActionLoading(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      await processingApi.createJob({
+        document_id: doc.id,
+        knowledge_base_id: selectedKbId,
+        idempotency_key: `reindex_${doc.id}_${Date.now()}`,
+      });
+      setSuccess(`Re-indexing pipeline job scheduled for "${doc.name || doc.originalFilename}".`);
+      handleSync();
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setActionLoading(false);
     }
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      {/* Top Banner */}
-      <div style={{
-        padding: '14px 20px',
-        borderBottom: '1px solid rgba(255,255,255,0.06)',
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        background: 'rgba(255,255,255,0.015)',
-        flexShrink: 0,
-      }}>
+    <div style={wrap}>
+      {/* Header */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <div style={{ fontWeight: 800, fontSize: 15, color: '#f1f5f9' }}>
-            Knowledge Base Ingestion &amp; Approval Queue
-          </div>
-          <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-            Manage document indexing, OCR extracts, and vector chunk alignments
-          </div>
+          <h2 style={{ fontWeight: 800, fontSize: 22, color: '#f1f5f9', letterSpacing: '-0.02em' }}>
+            Enterprise Corpus &amp; Document Registry
+          </h2>
+          <p style={{ color: '#64748b', fontSize: 13, marginTop: 4 }}>
+            Knowledge base document governance, SHA-256 integrity audit, and storage inspection
+          </p>
         </div>
 
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          {actionSuccess && (
-            <span style={{ fontSize: 12, color: '#34d399', fontWeight: 600 }}>
-              {actionSuccess}
-            </span>
-          )}
-          <button
-            onClick={handleSync}
-            style={refreshBtn}
-            disabled={loading}
-          >
-            <RefreshCw size={13} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} />
-            <span>{loading ? 'Refreshing...' : 'Sync Documents'}</span>
-          </button>
-        </div>
+        <button onClick={handleSync} style={refreshBtn} disabled={loading || actionLoading}>
+          <RefreshCw size={13} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} />
+          <span>{loading ? 'Syncing...' : 'Sync Registry'}</span>
+        </button>
       </div>
 
       {error && (
-        <div style={{ margin: '8px 20px', padding: '8px 12px', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.25)', borderRadius: 8, fontSize: 12, color: '#fca5a5', display: 'flex', alignItems: 'center', gap: 8 }}>
-          <AlertCircle size={14} />
-          <span>Knowledge service notice: {error}. (Displaying cached corpus).</span>
+        <div style={errorBox}>
+          <AlertCircle size={15} color="#ef4444" style={{ flexShrink: 0 }} />
+          <span>{error}</span>
         </div>
       )}
 
-      {/* Main View Area */}
-      <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-        {/* Document Sidebar */}
-        <aside style={sidebar}>
-          <div style={sidebarLabel}>Knowledge Corpus ({documents.length})</div>
-          {documents.map((doc) => {
-            const isSelected = activeDoc?.id === doc.id;
+      {success && (
+        <div style={successBox}>
+          <CheckCircle2 size={15} color="#10b981" style={{ flexShrink: 0 }} />
+          <span>{success}</span>
+        </div>
+      )}
+
+      {/* Filter and Search Bar */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {['ALL', 'ACTIVE', 'ARCHIVED'].map((st) => {
+            const active = statusFilter === st;
             return (
               <button
-                key={doc.id}
-                onClick={() => setActiveDoc(doc)}
+                key={st}
+                onClick={() => setStatusFilter(st)}
                 style={{
-                  ...docBtn,
-                  background: isSelected ? 'rgba(124,58,237,0.15)' : 'transparent',
-                  borderLeft: isSelected ? '3px solid #7c3aed' : '3px solid transparent',
-                  color: isSelected ? '#f1f5f9' : '#94a3b8',
+                  ...filterBtn,
+                  background: active ? '#7c3aed' : 'rgba(255,255,255,0.03)',
+                  borderColor: active ? '#7c3aed' : 'rgba(255,255,255,0.08)',
+                  color: active ? '#fff' : '#94a3b8',
                 }}
               >
-                <File size={14} color={isSelected ? '#a855f7' : '#64748b'} />
-                <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-                  <div style={docBtnName}>{doc.name}</div>
-                  <div style={{ fontSize: 10, color: '#64748b', marginTop: 1 }}>{doc.size} · {doc.status}</div>
-                </div>
+                {st === 'ALL' ? 'All Documents' : st}
               </button>
             );
           })}
+        </div>
 
-          {/* Metadata Panel */}
-          {activeDoc && (
-            <div style={metaBox}>
-              <div style={metaTitle}>Document Metadata</div>
-              {[
-                { k: 'Type',       v: (activeDoc.type || 'PDF').toUpperCase() },
-                { k: 'Size',       v: activeDoc.size || '1.2 MB' },
-                { k: 'Status',     v: activeDoc.status || 'Processed' },
-                { k: 'Chunks',     v: activeDoc.chunks || 24 },
-                { k: 'Embeddings', v: activeDoc.embeddings || '1,536 dim' },
-                { k: 'Indexed',    v: activeDoc.date || 'Today' },
-              ].map(({ k, v }) => (
-                <div key={k} style={metaRow}>
-                  <span style={metaKey}>{k}</span>
-                  <span style={metaVal}>{v}</span>
-                </div>
-              ))}
+        <div style={searchWrap}>
+          <Search size={14} color="#64748b" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by name or UUID..."
+            style={searchInput}
+          />
+        </div>
+      </div>
 
-              <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.06)', display: 'flex', gap: 6 }}>
-                {activeDoc.status === 'Archived' ? (
-                  <button
-                    onClick={() => handleRestore(activeDoc.id)}
-                    style={restoreBtn}
-                    title="Restore document"
+      {/* Main 2-Column Layout: Document List on Left, Detail Card on Right */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(340px, 1.2fr) minmax(360px, 1fr)', gap: 18 }}>
+        {/* Document List */}
+        <div style={card}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+            <span style={{ fontWeight: 700, fontSize: 14, color: '#f1f5f9' }}>
+              Corpus Records ({filteredDocs.length})
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 540, overflowY: 'auto' }}>
+            {filteredDocs.length === 0 ? (
+              <div style={{ padding: '36px 0', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+                {loading ? 'Loading documents...' : 'No documents found matching your filter.'}
+              </div>
+            ) : (
+              filteredDocs.map((doc) => {
+                const isSelected = selectedDoc?.id === doc.id;
+                const ext = (doc.fileExtension || 'pdf').toUpperCase();
+                const procStatus = doc.processingStatus || 'COMPLETED';
+
+                return (
+                  <div
+                    key={doc.id}
+                    onClick={() => setSelectedDoc(doc)}
+                    style={{
+                      ...docListItem,
+                      borderColor: isSelected ? '#7c3aed' : 'rgba(255,255,255,0.05)',
+                      background: isSelected ? 'rgba(124,58,237,0.1)' : 'rgba(255,255,255,0.02)',
+                    }}
                   >
-                    <RotateCcw size={12} /> Restore
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <FileText size={18} color={isSelected ? '#c084fc' : '#a5b4fc'} style={{ flexShrink: 0 }} />
+                      <div style={{ overflow: 'hidden' }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: '#f1f5f9', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
+                          {doc.name || doc.originalFilename}
+                        </div>
+                        <div style={{ fontSize: 11, color: '#64748b' }}>
+                          {ext} · {formatBytes(doc.fileSizeBytes)} · <code style={{ color: '#94a3b8' }}>{doc.id.slice(0, 8)}...</code>
+                        </div>
+                      </div>
+                    </div>
+
+                    <span style={{
+                      fontSize: 10, padding: '2px 8px', borderRadius: 99, fontWeight: 700,
+                      background: procStatus === 'COMPLETED' ? 'rgba(16,185,129,0.15)' : procStatus === 'FAILED' ? 'rgba(239,68,68,0.15)' : 'rgba(99,102,241,0.15)',
+                      color: procStatus === 'COMPLETED' ? '#10b981' : procStatus === 'FAILED' ? '#ef4444' : '#a5b4fc',
+                    }}>
+                      {procStatus}
+                    </span>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Selected Document Detail & Lifecycle Actions */}
+        <div style={card}>
+          {selectedDoc ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <span style={{
+                    fontSize: 10, padding: '2px 8px', borderRadius: 99, fontWeight: 700,
+                    background: selectedDoc.status === 'ARCHIVED' ? 'rgba(239,68,68,0.15)' : 'rgba(16,185,129,0.15)',
+                    color: selectedDoc.status === 'ARCHIVED' ? '#f87171' : '#10b981',
+                  }}>
+                    {selectedDoc.status || 'ACTIVE'}
+                  </span>
+                  <span style={{ fontSize: 11, color: '#64748b' }}>
+                    Created: {selectedDoc.createdAt ? new Date(selectedDoc.createdAt).toLocaleString() : 'Recent'}
+                  </span>
+                </div>
+                <h3 style={{ fontSize: 16, fontWeight: 800, color: '#f1f5f9', margin: '8px 0 2px' }}>
+                  {selectedDoc.name || selectedDoc.originalFilename}
+                </h3>
+                <code style={{ fontSize: 11, color: '#a5b4fc' }}>UUID: {selectedDoc.id}</code>
+              </div>
+
+              {/* Metadata Attributes */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }}>
+                <div style={detailRow}>
+                  <span style={{ color: '#94a3b8' }}>Original Filename:</span>
+                  <span style={{ color: '#cbd5e1' }}>{selectedDoc.originalFilename}</span>
+                </div>
+                <div style={detailRow}>
+                  <span style={{ color: '#94a3b8' }}>Stored Filename:</span>
+                  <code style={{ color: '#cbd5e1', fontSize: 11 }}>{selectedDoc.storedFilename || 'Auto-generated'}</code>
+                </div>
+                <div style={detailRow}>
+                  <span style={{ color: '#94a3b8' }}>Storage Path:</span>
+                  <code style={{ color: '#94a3b8', fontSize: 11 }}>{selectedDoc.storagePath || 'minio://omnirag-corpus/...'}</code>
+                </div>
+                <div style={detailRow}>
+                  <span style={{ color: '#94a3b8' }}>MIME Type:</span>
+                  <span style={{ color: '#cbd5e1' }}>{selectedDoc.mimeType || 'application/octet-stream'}</span>
+                </div>
+                <div style={detailRow}>
+                  <span style={{ color: '#94a3b8' }}>File Size:</span>
+                  <span style={{ color: '#cbd5e1' }}>{formatBytes(selectedDoc.fileSizeBytes)}</span>
+                </div>
+                <div style={detailRow}>
+                  <span style={{ color: '#94a3b8' }}>Integrity (SHA-256):</span>
+                  <code style={{ color: '#c084fc', fontSize: 11 }}>{selectedDoc.checksum || 'N/A'}</code>
+                </div>
+                <div style={detailRow}>
+                  <span style={{ color: '#94a3b8' }}>Owner UUID:</span>
+                  <code style={{ color: '#cbd5e1', fontSize: 11 }}>{selectedDoc.ownerId || 'N/A'}</code>
+                </div>
+                <div style={detailRow}>
+                  <span style={{ color: '#94a3b8' }}>Processing Status:</span>
+                  <strong style={{ color: selectedDoc.processingStatus === 'COMPLETED' ? '#10b981' : '#f59e0b' }}>
+                    {selectedDoc.processingStatus || 'COMPLETED'}
+                  </strong>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', paddingTop: 8, borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                <button
+                  onClick={() => handleReindex(selectedDoc)}
+                  disabled={actionLoading}
+                  style={primaryBtn}
+                >
+                  <Play size={13} fill="#fff" /> Re-Index Vector Store
+                </button>
+
+                {selectedDoc.status !== 'ARCHIVED' ? (
+                  <button
+                    onClick={() => handleArchive(selectedDoc.id)}
+                    disabled={actionLoading}
+                    style={ghostBtn}
+                  >
+                    <Archive size={13} /> Archive Document
                   </button>
                 ) : (
                   <button
-                    onClick={() => handleArchive(activeDoc.id)}
-                    style={archiveBtn}
-                    title="Archive document"
+                    onClick={() => handleRestore(selectedDoc.id)}
+                    disabled={actionLoading}
+                    style={successBtn}
                   >
-                    <Archive size={12} /> Archive
+                    <RotateCcw size={13} /> Restore to Active
                   </button>
                 )}
+
+                <button
+                  onClick={() => handleDelete(selectedDoc.id)}
+                  disabled={actionLoading}
+                  style={dangerBtn}
+                >
+                  <Trash2 size={13} /> Soft Delete
+                </button>
               </div>
+            </div>
+          ) : (
+            <div style={{ padding: '48px 0', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+              Select a document from the left to view detailed integrity metrics and lifecycle governance options.
             </div>
           )}
-        </aside>
-
-        {/* Viewer Area */}
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-          {/* Tabs */}
-          <div style={tabBar}>
-            {TABS.map(({ id, label }) => (
-              <button
-                key={id}
-                onClick={() => setTab(id)}
-                style={{
-                  ...tabBtn,
-                  color: tab === id ? '#a5b4fc' : '#64748b',
-                  background: tab === id ? 'rgba(99,102,241,0.1)' : 'transparent',
-                  borderBottom: `2px solid ${tab === id ? '#6366f1' : 'transparent'}`,
-                }}
-              >
-                {id === 'chunks' ? `Chunks (${activeDoc?.chunks || 24})` : label}
-              </button>
-            ))}
-          </div>
-
-          {/* Tab Content */}
-          <div style={viewerBody}>
-            {tab === 'ocr'     && <OcrTab doc={activeDoc} />}
-            {tab === 'chunks'  && <ChunksTab />}
-            {tab === 'matches' && <MatchesTab />}
-          </div>
         </div>
       </div>
     </div>
   );
 }
 
-function OcrTab() {
-  return (
-    <div>
-      <div style={{ display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
-        {[
-          { icon: Check, text: 'OCR Pipeline Complete', color: '#10b981' },
-          { icon: Star,  text: 'Confidence: 98.4%',     color: '#a5b4fc' },
-          { icon: Check, text: 'Engine: Tesseract 5',   color: '#a5b4fc' },
-          { icon: Clock, text: 'Parsed in 142ms',       color: '#94a3b8' },
-        ].map(({ icon: Icon, text, color }) => (
-          <div key={text} style={badge}>
-            <Icon size={11} color={color} />
-            <span style={{ color }}>{text}</span>
-          </div>
-        ))}
-      </div>
-
-      <pre style={preStyle}>{ocrText}</pre>
-    </div>
-  );
-}
-
-function ChunksTab() {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {docChunks.map((chunk) => (
-        <div key={chunk.id} style={chunkCard}>
-          <div style={chunkHeader}>
-            <span style={chunkMeta}>Chunk #{chunk.id} · Page {chunk.page}</span>
-            <span style={dimBadge}>1,536 Dimensions (FAISS)</span>
-          </div>
-          <p style={chunkText}>{chunk.text}</p>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function MatchesTab() {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div style={queryBanner}>
-        <Sparkles size={13} color="#a5b4fc" />
-        Showing top cosine similarity matches for query: &quot;What were the key Q4 revenue metrics?&quot;
-      </div>
-
-      {[...docChunks]
-        .sort((a, b) => b.sim - a.sim)
-        .map((chunk, rank) => (
-          <div
-            key={chunk.id}
-            style={{
-              ...chunkCard,
-              border: `1px solid ${chunk.sim > 0.9 ? 'rgba(99,102,241,0.3)' : 'rgba(255,255,255,0.07)'}`,
-            }}
-          >
-            <div style={chunkHeader}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{
-                  fontSize: 10, fontWeight: 800, padding: '2px 7px', borderRadius: 6,
-                  background: rank === 0 ? 'rgba(99,102,241,0.2)' : 'rgba(255,255,255,0.06)',
-                  color: rank === 0 ? '#a5b4fc' : '#64748b',
-                }}>
-                  #{rank + 1}
-                </span>
-                <span style={chunkMeta}>Chunk #{chunk.id} · Page {chunk.page}</span>
-              </div>
-
-              <span style={{ fontSize: 12, fontWeight: 800, color: chunk.sim > 0.9 ? '#34d399' : '#94a3b8' }}>
-                Cosine Sim: {Math.round(chunk.sim * 100)}%
-              </span>
-            </div>
-            <p style={chunkText}>{chunk.text}</p>
-          </div>
-        ))}
-    </div>
-  );
-}
-
-const TABS = [
-  { id: 'ocr',     label: 'Raw Extracted Text' },
-  { id: 'chunks',  label: 'Semantic Chunks' },
-  { id: 'matches', label: 'Vector Similarity Matches' },
-];
-
-const sidebar = { width: 230, flexShrink: 0, borderRight: '1px solid rgba(255,255,255,0.06)', padding: 12, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 };
-const sidebarLabel = { fontSize: 10, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6, padding: '0 4px' };
-const docBtn = { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 12, width: '100%' };
-const docBtnName = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600, color: '#f1f5f9' };
-const metaBox = { marginTop: 14, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 12, padding: '12px 14px' };
-const metaTitle = { fontSize: 11, fontWeight: 700, color: '#64748b', marginBottom: 10 };
-const metaRow = { display: 'flex', justifyContent: 'space-between', marginBottom: 6 };
-const metaKey = { fontSize: 11, color: '#64748b' };
-const metaVal = { fontSize: 11, color: '#a5b4fc', fontWeight: 600 };
-const tabBar = { display: 'flex', gap: 2, padding: '14px 20px 0', flexShrink: 0, borderBottom: '1px solid rgba(255,255,255,0.06)' };
-const tabBtn = { padding: '7px 16px', borderRadius: '8px 8px 0 0', border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600 };
-const viewerBody = { flex: 1, overflowY: 'auto', padding: 20 };
-const preStyle = { background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 12, padding: 20, fontFamily: 'var(--font-mono, monospace)', fontSize: 12, color: '#cbd5e1', lineHeight: 1.8, whiteSpace: 'pre-wrap', margin: 0 };
-const badge = { display: 'flex', alignItems: 'center', gap: 5, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 8, padding: '5px 11px', fontSize: 11 };
-const chunkCard = { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 12, padding: '14px 18px' };
-const chunkHeader = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 };
-const chunkMeta = { fontSize: 11, color: '#64748b', fontWeight: 600 };
-const chunkText = { margin: 0, fontSize: 13, lineHeight: 1.7, color: '#e2e8f0' };
-const dimBadge = { fontSize: 10, background: 'rgba(99,102,241,0.12)', color: '#a5b4fc', padding: '2px 8px', borderRadius: 6, fontWeight: 600 };
-const queryBanner = { display: 'flex', alignItems: 'center', gap: 7, background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.2)', borderRadius: 10, padding: '10px 14px', fontSize: 12, color: '#a5b4fc', marginBottom: 4 };
-const refreshBtn = { display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#f1f5f9', fontSize: 12, fontWeight: 600, cursor: 'pointer' };
-const archiveBtn = { flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5, padding: '6px', borderRadius: 6, border: '1px solid rgba(239,68,68,0.3)', background: 'rgba(239,68,68,0.1)', color: '#ef4444', fontSize: 11, fontWeight: 600, cursor: 'pointer' };
-const restoreBtn = { flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5, padding: '6px', borderRadius: 6, border: '1px solid rgba(16,185,129,0.3)', background: 'rgba(16,185,129,0.1)', color: '#10b981', fontSize: 11, fontWeight: 600, cursor: 'pointer' };
+const wrap = { padding: '24px 28px', maxWidth: 1240, display: 'flex', flexDirection: 'column', gap: 20 };
+const card = { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 16, padding: '20px' };
+const filterBtn = { padding: '6px 14px', borderRadius: 8, border: '1px solid', fontSize: 12, fontWeight: 600, cursor: 'pointer', transition: 'all 0.15s' };
+const searchWrap = { display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 8, padding: '6px 12px' };
+const searchInput = { background: 'none', border: 'none', outline: 'none', fontSize: 12, color: '#f1f5f9', width: 200 };
+const docListItem = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderRadius: 10, border: '1px solid', cursor: 'pointer', transition: 'all 0.15s' };
+const detailRow = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', borderBottom: '1px solid rgba(255,255,255,0.04)' };
+const primaryBtn = { display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, background: 'linear-gradient(135deg,#7c3aed,#6366f1)', border: 'none', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer' };
+const ghostBtn = { display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', color: '#cbd5e1', fontSize: 12, fontWeight: 600, cursor: 'pointer' };
+const successBtn = { display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.3)', color: '#34d399', fontSize: 12, fontWeight: 600, cursor: 'pointer' };
+const dangerBtn = { display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', color: '#f87171', fontSize: 12, fontWeight: 600, cursor: 'pointer' };
+const refreshBtn = { display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#a5b4fc', fontSize: 12, fontWeight: 600, cursor: 'pointer' };
+const errorBox = { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 10, background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.25)', color: '#fca5a5', fontSize: 12 };
+const successBox = { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 10, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.25)', color: '#6ee7b7', fontSize: 12 };

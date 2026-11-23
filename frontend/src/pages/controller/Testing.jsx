@@ -1,188 +1,386 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
-  Sparkles, Play, Info,
-  Clock, Cpu,
+  Sparkles, Play, Clock, AlertCircle, Loader2, Layers, Search
 } from 'lucide-react';
-
-const MODELS = [
-  { id: 'llama3-8b-instruct', name: 'Llama 3 8B Instruct (Offline Engine)', provider: 'Meta AI / Local', maxCtx: 8192 },
-  { id: 'mistral-7b-v0.2',    name: 'Mistral 7B v0.2 (Vector Evaluator)', provider: 'Mistral AI', maxCtx: 32768 },
-  { id: 'phi3-mini-4k',       name: 'Phi-3 Mini 4K (Low Latency)',       provider: 'Microsoft',   maxCtx: 4096 },
-];
-
-const MOCK_RESPONSE = `[OMNI-RAG Inference Pipeline Execution]
-Based on the indexed document context, the retrieval-augmented generator identified 3 relevant semantic chunks with high cosine similarity (>0.89).
-
-Evaluation Findings:
-1. Grounded Context: Verified against 'Compliance_Report_2026.pdf' (Chunk #4, Page 2).
-2. Latency Metrics:
-   • Embedding Generation: 38 ms
-   • Vector Similarity Search (FAISS HNSW): 14 ms
-   • LLM Output Streaming: 192 ms (48.2 tokens/sec)
-3. Factual Grounding Score: 98.6% (0 hallucinations detected across test span).`;
+import { ragApi } from '../../api/services/ragApi';
+import { multimodalApi } from '../../api/services/multimodalApi';
+import { extractErrorMessage } from '../../api/client';
 
 export default function Testing() {
-  const [model, setModel] = useState(MODELS[0].id);
-  const [prompt, setPrompt] = useState('Evaluate the Q4 compliance and risk mitigation directives.');
-  const [ran, setRan] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [temp, setTemp] = useState(0.7);
-  const [maxTok, setMaxTok] = useState(512);
-  const [topP, setTopP] = useState(0.9);
+  const [testMode, setTestMode] = useState('rag_search'); // 'rag_search' | 'agent_chat' | 'chunking'
+  const [prompt, setPrompt] = useState('What are the compliance and financial audit procedures?');
+  const [sampleText, setSampleText] = useState(
+    'The enterprise multi-modal RAG system ingests documents, images, and audio streams. Extracted tokens are embedded into 1,024-dimensional dense vectors using BGE-M3. Similarity lookup is performed via FAISS HNSW index with cosine distance metrics. Ingested items are partitioned into semantic chunks with overlap to retain context across window boundaries.'
+  );
+  const [topK, setTopK] = useState(3);
+  const [chunkSize, setChunkSize] = useState(250);
+  const [chunkOverlap, setChunkOverlap] = useState(50);
 
-  const runTest = () => {
-    if (!prompt.trim()) return;
+  const [loading, setLoading] = useState(false);
+  const [results, setResults] = useState(null);
+  const [latencyMs, setLatencyMs] = useState(null);
+  const [error, setError] = useState(null);
+  const [serviceHealth, setServiceHealth] = useState(null);
+
+  // Check RAG service health on mount
+  useEffect(() => {
+    let ignore = false;
+    ragApi.health()
+      .then((data) => {
+        if (!ignore) setServiceHealth({ status: 'UP', details: data });
+      })
+      .catch((err) => {
+        if (!ignore) setServiceHealth({ status: 'DOWN', error: extractErrorMessage(err) });
+      });
+    return () => { ignore = true; };
+  }, []);
+
+  const runTest = async () => {
+    if (testMode === 'chunking' && !sampleText.trim()) return;
+    if ((testMode === 'rag_search' || testMode === 'agent_chat') && !prompt.trim()) return;
+
     setLoading(true);
-    setRan(false);
-    setTimeout(() => {
+    setError(null);
+    setResults(null);
+    setLatencyMs(null);
+
+    const startTime = performance.now();
+
+    try {
+      if (testMode === 'rag_search') {
+        const res = await ragApi.search(prompt.trim(), Number(topK));
+        const duration = Math.round(performance.now() - startTime);
+        setLatencyMs(duration);
+        setResults({
+          type: 'rag_search',
+          query: prompt,
+          chunks: res.results || res.matches || res.chunks || (Array.isArray(res) ? res : []),
+          raw: res,
+        });
+      } else if (testMode === 'agent_chat') {
+        const res = await ragApi.chat(prompt.trim());
+        const duration = Math.round(performance.now() - startTime);
+        setLatencyMs(duration);
+        setResults({
+          type: 'agent_chat',
+          query: prompt,
+          response: res.response || res.answer || res.content || JSON.stringify(res),
+          citations: res.citations || res.sources || [],
+          raw: res,
+        });
+      } else if (testMode === 'chunking') {
+        const res = await multimodalApi.chunkText(sampleText.trim(), Number(chunkSize), Number(chunkOverlap));
+        const duration = Math.round(performance.now() - startTime);
+        setLatencyMs(duration);
+        setResults({
+          type: 'chunking',
+          chunks: res.chunks || res || [],
+          totalChunks: res.total_chunks || (res.chunks ? res.chunks.length : Array.isArray(res) ? res.length : 0),
+          raw: res,
+        });
+      }
+    } catch (err) {
+      const duration = Math.round(performance.now() - startTime);
+      setLatencyMs(duration);
+      setError(extractErrorMessage(err));
+    } finally {
       setLoading(false);
-      setRan(true);
-    }, 1200);
+    }
   };
 
   return (
     <div style={wrap}>
-      <div style={{ marginBottom: 14 }}>
-        <h2 style={{ fontWeight: 800, fontSize: 20, color: '#f1f5f9' }}>Model Testing &amp; Prompt Sandbox</h2>
-        <p style={{ color: '#64748b', fontSize: 13, marginTop: 3 }}>
-          Benchmark inference latency, chunk grounding, and token generation rates
-        </p>
+      {/* Header */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <h2 style={{ fontWeight: 800, fontSize: 22, color: '#f1f5f9', letterSpacing: '-0.02em' }}>
+            Model Testing &amp; Vector Sandbox
+          </h2>
+          <p style={{ color: '#64748b', fontSize: 13, marginTop: 4 }}>
+            Benchmark FAISS HNSW semantic similarity, test LLM reasoning latencies, and inspect semantic chunking
+          </p>
+        </div>
+
+        {/* Live Service Indicator */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{
+            fontSize: 11, padding: '4px 10px', borderRadius: 99, fontWeight: 700,
+            background: serviceHealth?.status === 'UP' ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
+            color: serviceHealth?.status === 'UP' ? '#10b981' : '#ef4444',
+          }}>
+            RAG Service: {serviceHealth?.status || 'CHECKING'}
+          </span>
+        </div>
       </div>
 
-      <div style={infoBox}>
-        <Info size={16} color="#38bdf8" style={{ flexShrink: 0, marginTop: 2 }} />
-        <span style={{ fontSize: 12, color: '#94a3b8', lineHeight: 1.5 }}>
-          <strong style={{ color: '#e0f2fe' }}>Sandbox Architecture Notice:</strong> Local model test runs execute within the microservice AI environment. Real latency telemetry is captured and forwarded to the Analytics Service.
-        </span>
+      {/* Mode Selector Tabs */}
+      <div style={modeTabWrap}>
+        {[
+          { id: 'rag_search', label: 'FAISS Vector Search (Top-K)', icon: Search },
+          { id: 'agent_chat', label: 'Agent LLM Reasoning & Citations', icon: Sparkles },
+          { id: 'chunking',   label: 'Semantic Text Chunking Engine', icon: Layers },
+        ].map((tab) => {
+          const active = testMode === tab.id;
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.id}
+              onClick={() => { setTestMode(tab.id); setResults(null); setError(null); }}
+              style={{
+                ...modeTabBtn,
+                background: active ? '#7c3aed' : 'rgba(255,255,255,0.03)',
+                borderColor: active ? '#7c3aed' : 'rgba(255,255,255,0.08)',
+                color: active ? '#fff' : '#94a3b8',
+                fontWeight: active ? 700 : 500,
+              }}
+            >
+              <Icon size={14} />
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: 18, minHeight: 480 }}>
-        {/* Left Column: Form & Configuration */}
+      {error && (
+        <div style={errorBox}>
+          <AlertCircle size={15} color="#ef4444" style={{ flexShrink: 0 }} />
+          <span>Inference Error: {error}</span>
+        </div>
+      )}
+
+      {/* Main Grid: Parameters on Left, Output on Right */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(320px, 1fr) minmax(400px, 1.4fr)', gap: 18 }}>
+        {/* Left Column: Input Form & Parameters */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={card}>
-            <label style={label}>Target Inference Model</label>
-            <select
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              style={select}
-            >
-              {MODELS.map((m) => (
-                <option key={m.id} value={m.id}>{m.name}</option>
-              ))}
-            </select>
+            <span style={sectionLabel}>Test Execution Parameters</span>
 
-            <label style={{ ...label, marginTop: 14 }}>Test Prompt / Query</label>
-            <textarea
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Enter your retrieval test prompt here..."
-              style={textarea}
-              rows={5}
-            />
+            {testMode === 'chunking' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <label style={label}>Input Text Corpus for Chunking</label>
+                <textarea
+                  value={sampleText}
+                  onChange={(e) => setSampleText(e.target.value)}
+                  rows={6}
+                  style={textarea}
+                  placeholder="Paste text to chunk..."
+                />
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <div>
+                    <label style={label}>Chunk Size (Tokens/Chars)</label>
+                    <input
+                      type="number"
+                      value={chunkSize}
+                      onChange={(e) => setChunkSize(e.target.value)}
+                      min={50}
+                      max={2000}
+                      step={50}
+                      style={inputStyle}
+                    />
+                  </div>
+                  <div>
+                    <label style={label}>Chunk Overlap</label>
+                    <input
+                      type="number"
+                      value={chunkOverlap}
+                      onChange={(e) => setChunkOverlap(e.target.value)}
+                      min={0}
+                      max={500}
+                      step={25}
+                      style={inputStyle}
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <label style={label}>Retrieval Query</label>
+                <textarea
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  rows={4}
+                  style={textarea}
+                  placeholder="Enter a prompt to query the vector index..."
+                />
+
+                {testMode === 'rag_search' && (
+                  <div>
+                    <label style={label}>Top-K Similar Chunks</label>
+                    <input
+                      type="number"
+                      value={topK}
+                      onChange={(e) => setTopK(e.target.value)}
+                      min={1}
+                      max={20}
+                      style={inputStyle}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
             <button
               onClick={runTest}
               disabled={loading}
-              style={{ ...submitBtn, marginTop: 14, opacity: loading ? 0.7 : 1 }}
+              style={{ ...submitBtn, marginTop: 16, opacity: loading ? 0.7 : 1 }}
             >
               {loading ? (
-                <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                  Running Inference...
+                <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                  <Loader2 size={15} style={{ animation: 'spin 0.8s linear infinite' }} /> Executing Sandbox Test...
                 </span>
               ) : (
-                <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                  <Play size={14} fill="#fff" /> Execute Test Query
+                <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                  <Play size={14} fill="#fff" /> Execute Test
                 </span>
               )}
             </button>
           </div>
 
+          {/* Model Topology Details */}
           <div style={card}>
-            <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 12, color: '#f1f5f9' }}>
-              Hyperparameters
+            <span style={sectionLabel}>Active Engine Topology</span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }}>
+              <div style={topoRow}>
+                <span style={{ color: '#94a3b8' }}>Embedding Model:</span>
+                <strong style={{ color: '#c084fc' }}>BGE-M3 (1024 dimensions)</strong>
+              </div>
+              <div style={topoRow}>
+                <span style={{ color: '#94a3b8' }}>Vector Index:</span>
+                <strong style={{ color: '#38bdf8' }}>FAISS HNSW (Cosine Distance)</strong>
+              </div>
+              <div style={topoRow}>
+                <span style={{ color: '#94a3b8' }}>Generative LLM:</span>
+                <strong style={{ color: '#34d399' }}>Qwen 2.5 0.5B (Local Ollama)</strong>
+              </div>
             </div>
-            <ConfigRow label="Temperature" value={temp} onChange={setTemp} min={0} max={1} step={0.05} />
-            <ConfigRow label="Max Output Tokens" value={maxTok} onChange={setMaxTok} min={64} max={2048} step={64} />
-            <ConfigRow label="Top-P Sampling" value={topP} onChange={setTopP} min={0.1} max={1} step={0.05} />
           </div>
         </div>
 
-        {/* Right Column: Output & Telemetry */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ ...card, flex: 1, display: 'flex', flexDirection: 'column' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <span style={{ fontWeight: 700, fontSize: 14, color: '#f1f5f9' }}>Inference Response</span>
-              {ran && (
-                <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 99, background: 'rgba(16,185,129,0.15)', color: '#10b981', fontWeight: 700 }}>
-                  200 OK · 244ms
+        {/* Right Column: Live Results */}
+        <div style={{ ...card, display: 'flex', flexDirection: 'column', minHeight: 460 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <span style={{ fontWeight: 700, fontSize: 14, color: '#f1f5f9' }}>
+              Execution Telemetry &amp; Retrieved Output
+            </span>
+            {latencyMs !== null && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Clock size={12} color="#a5b4fc" />
+                <span style={{
+                  fontSize: 11, padding: '2px 8px', borderRadius: 99, fontWeight: 700,
+                  background: 'rgba(16,185,129,0.15)', color: '#10b981',
+                }}>
+                  Latency: {latencyMs} ms
                 </span>
-              )}
-            </div>
-
-            <pre style={{
-              flex: 1,
-              margin: 0,
-              fontSize: 12,
-              lineHeight: 1.7,
-              color: ran ? '#cbd5e1' : '#64748b',
-              whiteSpace: 'pre-wrap',
-              fontFamily: 'var(--font-mono, monospace)',
-              background: 'rgba(255,255,255,0.02)',
-              borderRadius: 10,
-              padding: 16,
-              border: '1px solid rgba(255,255,255,0.05)',
-            }}>
-              {ran ? MOCK_RESPONSE : 'Configure model parameters and click "Execute Test Query" to inspect live response streaming and chunk citations.'}
-            </pre>
-
-            {ran && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, marginTop: 14, paddingTop: 12, borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-                <div style={metricPill}>
-                  <Clock size={13} color="#a5b4fc" />
-                  <span>Latency: <strong style={{ color: '#fff' }}>244 ms</strong></span>
-                </div>
-                <div style={metricPill}>
-                  <Cpu size={13} color="#a5b4fc" />
-                  <span>Throughput: <strong style={{ color: '#fff' }}>48 tok/s</strong></span>
-                </div>
-                <div style={metricPill}>
-                  <Sparkles size={13} color="#a5b4fc" />
-                  <span>Tokens: <strong style={{ color: '#fff' }}>312</strong></span>
-                </div>
               </div>
             )}
           </div>
+
+          {results ? (
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {/* RAG Search Results */}
+              {results.type === 'rag_search' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ fontSize: 12, color: '#64748b' }}>
+                    Retrieved <strong>{results.chunks.length}</strong> semantic chunks from FAISS:
+                  </div>
+                  {results.chunks.length === 0 ? (
+                    <div style={{ padding: '24px', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+                      No matching chunks found above similarity threshold. Ingest documents in Upload Docs first.
+                    </div>
+                  ) : (
+                    results.chunks.map((chunk, i) => {
+                      const score = chunk.score || chunk.similarity || chunk.distance;
+                      const text = chunk.content || chunk.text || chunk.chunk_text || JSON.stringify(chunk);
+                      return (
+                        <div key={i} style={chunkCard}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                            <span style={{ fontWeight: 700, fontSize: 12, color: '#a5b4fc' }}>
+                              Chunk #{i + 1} {chunk.metadata?.document_name && `· ${chunk.metadata.document_name}`}
+                            </span>
+                            {score !== undefined && (
+                              <span style={{ fontSize: 11, color: '#10b981', fontWeight: 600 }}>
+                                Similarity: {typeof score === 'number' ? score.toFixed(4) : score}
+                              </span>
+                            )}
+                          </div>
+                          <p style={{ fontSize: 12, color: '#cbd5e1', margin: 0, lineHeight: 1.6 }}>{text}</p>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              {/* Agent Chat Results */}
+              {results.type === 'agent_chat' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{
+                    padding: '14px', borderRadius: 10, background: 'rgba(255,255,255,0.02)',
+                    border: '1px solid rgba(255,255,255,0.06)', fontSize: 13, color: '#f1f5f9', lineHeight: 1.7,
+                  }}>
+                    {results.response}
+                  </div>
+
+                  {results.citations && results.citations.length > 0 && (
+                    <div>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
+                        Retrieved Grounded Citations ({results.citations.length})
+                      </span>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+                        {results.citations.map((c, i) => (
+                          <div key={i} style={chunkCard}>
+                            <div style={{ fontSize: 12, fontWeight: 600, color: '#a5b4fc' }}>
+                              {c.document_name || `Source #${i + 1}`}
+                            </div>
+                            <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{c.snippet || c.content || c.text}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Chunking Results */}
+              {results.type === 'chunking' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ fontSize: 12, color: '#64748b' }}>
+                    Generated <strong>{results.totalChunks}</strong> semantic chunks:
+                  </div>
+                  {(Array.isArray(results.chunks) ? results.chunks : []).map((c, i) => (
+                    <div key={i} style={chunkCard}>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: '#c084fc', marginBottom: 4 }}>
+                        Chunk {i + 1} {c.token_count && `(${c.token_count} tokens)`}
+                      </div>
+                      <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.5 }}>
+                        {typeof c === 'string' ? c : c.text || c.content || JSON.stringify(c)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b', fontSize: 13, textAlign: 'center', padding: '24px' }}>
+              Configure test parameters and click &quot;Execute Test&quot; to inspect real-time vector embeddings and retrieval scores.
+            </div>
+          )}
         </div>
       </div>
     </div>
   );
 }
 
-function ConfigRow({ label, value, onChange, min, max, step }) {
-  return (
-    <div style={{ marginBottom: 10 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
-        <span style={{ color: '#94a3b8' }}>{label}</span>
-        <span style={{ color: '#c084fc', fontWeight: 700 }}>{value}</span>
-      </div>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(e) => onChange(parseFloat(e.target.value))}
-        style={{ width: '100%', accentColor: '#7c3aed' }}
-      />
-    </div>
-  );
-}
-
-const wrap = { padding: '24px 28px', maxWidth: 1240, display: 'flex', flexDirection: 'column', gap: 16 };
-const card = { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 16, padding: '18px 20px' };
-const label = { fontSize: 12, color: '#94a3b8', display: 'block', marginBottom: 6, fontWeight: 500 };
-const select = { width: '100%', padding: '10px 12px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#f1f5f9', fontSize: 13, outline: 'none' };
-const textarea = { width: '100%', padding: '12px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#f1f5f9', fontSize: 13, outline: 'none', resize: 'vertical', boxSizing: 'border-box' };
-const submitBtn = { width: '100%', padding: '11px', borderRadius: 10, border: 'none', background: 'linear-gradient(135deg,#7c3aed,#6366f1)', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer', boxShadow: '0 4px 14px rgba(124,58,237,0.3)' };
-const infoBox = { display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 10, background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.2)' };
-const metricPill = { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#94a3b8', background: 'rgba(255,255,255,0.03)', padding: '6px 10px', borderRadius: 8 };
+const wrap = { padding: '24px 28px', maxWidth: 1240, display: 'flex', flexDirection: 'column', gap: 20 };
+const modeTabWrap = { display: 'flex', gap: 10, flexWrap: 'wrap' };
+const modeTabBtn = { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 16px', borderRadius: 10, border: '1px solid', fontSize: 13, cursor: 'pointer', transition: 'all 0.15s' };
+const card = { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 16, padding: '20px' };
+const sectionLabel = { fontSize: 12, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: 12 };
+const label = { fontSize: 12, color: '#94a3b8', fontWeight: 600, display: 'block', marginBottom: 6 };
+const inputStyle = { width: '100%', padding: '10px 12px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#f1f5f9', fontSize: 13, outline: 'none', boxSizing: 'border-box' };
+const textarea = { width: '100%', padding: '10px 12px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#f1f5f9', fontSize: 13, outline: 'none', resize: 'vertical', boxSizing: 'border-box' };
+const submitBtn = { width: '100%', padding: '11px', borderRadius: 10, border: 'none', background: 'linear-gradient(135deg,#7c3aed,#6366f1)', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer', boxShadow: '0 4px 16px rgba(124,58,237,0.3)' };
+const topoRow = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', borderBottom: '1px solid rgba(255,255,255,0.04)' };
+const chunkCard = { padding: '12px 14px', borderRadius: 10, background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)' };
+const errorBox = { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 10, background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.25)', color: '#fca5a5', fontSize: 12 };

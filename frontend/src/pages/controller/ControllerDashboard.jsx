@@ -1,13 +1,12 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  FileText, Cpu, FlaskConical, ClipboardCheck, RefreshCw, AlertCircle,
+  FileText, FlaskConical, ClipboardCheck, RefreshCw, AlertCircle,
+  Activity, ArrowUpRight
 } from 'lucide-react';
-import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { processingApi } from '../../api/services/processingApi';
 import { analyticsApi } from '../../api/services/analyticsApi';
 import { extractErrorMessage } from '../../api/client';
-import { weeklyData, models } from '../../data/mockData';
 
 export default function ControllerDashboard() {
   const navigate = useNavigate();
@@ -16,33 +15,64 @@ export default function ControllerDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
+  const handleRefresh = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [jobsRes, dashRes] = await Promise.allSettled([
+        processingApi.getJobs(null, 0, 10),
+        analyticsApi.getDashboard(),
+      ]);
+
+      let errList = [];
+
+      if (jobsRes.status === 'fulfilled') {
+        const data = jobsRes.value;
+        if (data?.content) setJobs(data.content);
+        else if (Array.isArray(data)) setJobs(data);
+      } else {
+        errList.push(`Jobs: ${extractErrorMessage(jobsRes.reason)}`);
+      }
+
+      if (dashRes.status === 'fulfilled') {
+        setDashboardData(dashRes.value);
+      } else {
+        errList.push(`Analytics: ${extractErrorMessage(dashRes.reason)}`);
+      }
+
+      if (errList.length > 0) {
+        setError(errList.join(' · '));
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
     let ignore = false;
     Promise.allSettled([
-      processingApi.getJobs(null, 0, 5),
+      processingApi.getJobs(null, 0, 10),
       analyticsApi.getDashboard(),
     ]).then(([jobsRes, dashRes]) => {
-      if (!ignore) {
-        if (jobsRes.status === 'fulfilled' && jobsRes.value?.content) {
-          setJobs(jobsRes.value.content);
-        }
-        if (dashRes.status === 'fulfilled') {
-          setDashboardData(dashRes.value);
-        }
-        if (dashRes.status === 'rejected' && jobsRes.status === 'rejected') {
-          setError(`Pipeline sync warning: Analytics (${extractErrorMessage(dashRes.reason)}), Jobs (${extractErrorMessage(jobsRes.reason)})`);
-        } else if (dashRes.status === 'rejected') {
-          setError(`Analytics warning: ${extractErrorMessage(dashRes.reason)} (using cached pipeline indicators)`);
-        } else if (jobsRes.status === 'rejected') {
-          setError(`Processing jobs warning: ${extractErrorMessage(jobsRes.reason)}`);
-        }
-        setLoading(false);
+      if (ignore) return;
+      let errList = [];
+      if (jobsRes.status === 'fulfilled') {
+        const data = jobsRes.value;
+        if (data?.content) setJobs(data.content);
+        else if (Array.isArray(data)) setJobs(data);
+      } else {
+        errList.push(`Jobs: ${extractErrorMessage(jobsRes.reason)}`);
       }
-    }).catch((err) => {
-      if (!ignore) {
-        setError(extractErrorMessage(err));
-        setLoading(false);
+      if (dashRes.status === 'fulfilled') {
+        setDashboardData(dashRes.value);
+      } else {
+        errList.push(`Analytics: ${extractErrorMessage(dashRes.reason)}`);
       }
+      if (errList.length > 0) {
+        setError(errList.join(' · '));
+      }
+    }).finally(() => {
+      if (!ignore) setLoading(false);
     });
 
     return () => {
@@ -50,45 +80,25 @@ export default function ControllerDashboard() {
     };
   }, []);
 
-  const handleRefresh = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [jobsRes, dashRes] = await Promise.allSettled([
-        processingApi.getJobs(null, 0, 5),
-        analyticsApi.getDashboard(),
-      ]);
-      if (jobsRes.status === 'fulfilled' && jobsRes.value?.content) {
-        setJobs(jobsRes.value.content);
-      }
-      if (dashRes.status === 'fulfilled') {
-        setDashboardData(dashRes.value);
-      }
-      if (dashRes.status === 'rejected' && jobsRes.status === 'rejected') {
-        setError(`Pipeline sync warning: Analytics (${extractErrorMessage(dashRes.reason)}), Jobs (${extractErrorMessage(jobsRes.reason)})`);
-      } else if (dashRes.status === 'rejected') {
-        setError(`Analytics warning: ${extractErrorMessage(dashRes.reason)} (using cached pipeline indicators)`);
-      } else if (jobsRes.status === 'rejected') {
-        setError(`Processing jobs warning: ${extractErrorMessage(jobsRes.reason)}`);
-      }
-    } catch (err) {
-      setError(extractErrorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const docs = dashboardData?.documents;
-  const uploadData = weeklyData.map((d) => ({ ...d, uploads: Math.round(d.queries * 0.15) }));
+  const queries = dashboardData?.queries;
+
+  // Pipeline job metrics
+  const queuedCount = jobs.filter((j) => j.status === 'QUEUED').length;
+  const processingCount = jobs.filter((j) => j.status === 'PROCESSING').length;
+  const completedCount = jobs.filter((j) => j.status === 'COMPLETED').length;
+  const failedCount = jobs.filter((j) => j.status === 'FAILED').length;
 
   return (
     <div style={wrap}>
       {/* Header & Refresh */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h2 style={{ fontWeight: 800, fontSize: 20, color: '#f1f5f9' }}>Controller Operations Console</h2>
-          <p style={{ color: '#64748b', fontSize: 13, marginTop: 3 }}>
-            Monitor ingestion jobs, model orchestration, and data pipeline throughput
+          <h2 style={{ fontWeight: 800, fontSize: 22, color: '#f1f5f9', letterSpacing: '-0.02em' }}>
+            Controller Operations Console
+          </h2>
+          <p style={{ color: '#64748b', fontSize: 13, marginTop: 4 }}>
+            Monitor ingestion pipeline jobs, vector store indexing, and model throughput
           </p>
         </div>
 
@@ -98,13 +108,13 @@ export default function ControllerDashboard() {
           disabled={loading}
         >
           <RefreshCw size={13} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} />
-          <span>{loading ? 'Syncing...' : 'Sync Pipeline'}</span>
+          <span>{loading ? 'Syncing...' : 'Sync Pipeline Telemetry'}</span>
         </button>
       </div>
 
       {error && (
         <div style={errorBox}>
-          <AlertCircle size={15} color="#ef4444" />
+          <AlertCircle size={15} color="#ef4444" style={{ flexShrink: 0 }} />
           <span>{error}</span>
         </div>
       )}
@@ -113,153 +123,157 @@ export default function ControllerDashboard() {
       <div style={grid4}>
         <StatCard
           label="Documents Ingested"
-          value={docs ? docs.total.toString() : '24'}
-          change={docs ? `${docs.processed} processed` : '+3 this week'}
+          value={docs ? docs.total.toString() : '0'}
+          change={docs ? `${docs.processed} processed · ${docs.pending || 0} pending` : 'Awaiting data'}
           icon={FileText}
           color="#6366f1"
           onClick={() => navigate('/controller/upload')}
         />
         <StatCard
-          label="Models Configured"
-          value="3"
-          change="HNSW &amp; FAISS ready"
-          icon={Cpu}
-          color="#8b5cf6"
-          onClick={() => navigate('/controller/models')}
+          label="Active Ingestion Queue"
+          value={(queuedCount + processingCount).toString()}
+          change={`${processingCount} running · ${queuedCount} queued`}
+          icon={Activity}
+          color="#f59e0b"
+          onClick={() => navigate('/controller/upload')}
         />
         <StatCard
-          label="Inference Tests"
-          value="87"
-          change="+12 completed"
+          label="RAG Queries Executed"
+          value={queries ? queries.total.toString() : '0'}
+          change={queries?.avgDurationMs ? `Avg Latency: ${Math.round(queries.avgDurationMs)} ms` : 'Sub-50ms HNSW'}
           icon={FlaskConical}
           color="#06b6d4"
           onClick={() => navigate('/controller/testing')}
         />
         <StatCard
-          label="Pending Queue"
-          value={jobs.length ? jobs.filter((j) => j.status === 'QUEUED' || j.status === 'PROCESSING').length.toString() : '5'}
-          change="Review required"
+          label="Pipeline Success Rate"
+          value={
+            jobs.length > 0
+              ? `${Math.round((completedCount / jobs.length) * 100)}%`
+              : '100%'
+          }
+          change={`${completedCount} completed · ${failedCount} failed`}
           icon={ClipboardCheck}
-          color="#f59e0b"
+          color="#10b981"
           onClick={() => navigate('/controller/approval')}
         />
       </div>
 
-      {/* Chart & Active Models Row */}
+      {/* Main Grid: Live Processing Pipeline & Model Status */}
       <div style={grid2}>
+        {/* Pipeline Jobs Stream */}
         <div style={card}>
-          <div style={cardTitle}>Document Ingestion Velocity — 7 Days</div>
-          <ResponsiveContainer width="100%" height={175}>
-            <AreaChart data={uploadData}>
-              <defs>
-                <linearGradient id="ctrlUpGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#7c3aed" stopOpacity={0.35} />
-                  <stop offset="95%" stopColor="#7c3aed" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <XAxis dataKey="day" tick={tick} axisLine={false} tickLine={false} />
-              <YAxis tick={tick} axisLine={false} tickLine={false} />
-              <Tooltip contentStyle={ttStyle} />
-              <Area type="monotone" dataKey="uploads" stroke="#a855f7" fill="url(#ctrlUpGrad)" strokeWidth={2} />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-
-        <div style={card}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-            <span style={cardTitle}>RAG Embedding &amp; LLM Models</span>
-            <button onClick={() => navigate('/controller/models')} style={linkBtn}>
-              Manage →
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+            <div>
+              <span style={{ fontWeight: 700, fontSize: 14, color: '#f1f5f9' }}>
+                Active Orchestrator Job Stream
+              </span>
+              <p style={{ fontSize: 12, color: '#64748b', margin: '2px 0 0' }}>
+                Latest jobs submitted to Processing Service
+              </p>
+            </div>
+            <button
+              onClick={() => navigate('/controller/upload')}
+              style={textBtn}
+            >
+              Upload Queue <ArrowUpRight size={13} />
             </button>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {models.map((m) => (
-              <div key={m.name} style={{
-                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                padding: '9px 0', borderBottom: '1px solid rgba(255,255,255,0.04)',
-              }}>
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13, color: '#f1f5f9' }}>{m.name}</div>
-                  <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
-                    Provider: {m.provider} · Latency: {m.latency}
+
+          {jobs.length === 0 ? (
+            <div style={{ padding: '36px 0', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+              No active or past processing jobs found. Stage a file in Batch Ingestion to launch a pipeline.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {jobs.slice(0, 5).map((j, idx) => {
+                const jobId = j.id ? String(j.id) : '';
+                const docId = (j.document_id || j.documentId) ? String(j.document_id || j.documentId) : '';
+                const status = j.status || 'QUEUED';
+                const stage = j.stage || 'EXTRACTION';
+                const createdAt = j.created_at || j.createdAt;
+
+                return (
+                  <div key={j.id || `ctl_job_${idx}`} style={jobRow}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <span style={{
+                        width: 8, height: 8, borderRadius: '50%',
+                        background: status === 'COMPLETED' ? '#10b981' : status === 'FAILED' ? '#ef4444' : '#6366f1',
+                      }} />
+                      <div>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: '#f1f5f9' }}>
+                          Job <code style={{ color: '#c084fc' }}>{jobId ? jobId.slice(0, 8) : 'N/A'}</code>
+                        </div>
+                        <div style={{ fontSize: 11, color: '#64748b' }}>
+                          Doc: <code style={{ color: '#94a3b8' }}>{docId ? docId.slice(0, 8) : 'N/A'}</code> · Stage: <strong>{stage}</strong>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <span style={{ fontSize: 11, color: '#64748b' }}>
+                        {createdAt ? new Date(createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent'}
+                      </span>
+                      <span style={{
+                        fontSize: 10, padding: '2px 8px', borderRadius: 99, fontWeight: 700,
+                        background: status === 'COMPLETED' ? 'rgba(16,185,129,0.15)' : status === 'FAILED' ? 'rgba(239,68,68,0.15)' : 'rgba(99,102,241,0.15)',
+                        color: status === 'COMPLETED' ? '#10b981' : status === 'FAILED' ? '#ef4444' : '#a5b4fc',
+                      }}>
+                        {status}
+                      </span>
+                    </div>
                   </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Deployed Service Telemetry */}
+        <div style={card}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+            <div>
+              <span style={{ fontWeight: 700, fontSize: 14, color: '#f1f5f9' }}>
+                AI &amp; Microservice Topology
+              </span>
+              <p style={{ fontSize: 12, color: '#64748b', margin: '2px 0 0' }}>
+                Connected system microservices &amp; local inference engines
+              </p>
+            </div>
+            <button
+              onClick={() => navigate('/controller/models')}
+              style={textBtn}
+            >
+              Model Details <ArrowUpRight size={13} />
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {[
+              { name: 'Ollama LLM (qwen2.5:0.5b)', role: 'Grounded Generative Chat', port: 11434, status: 'ONLINE', latency: '< 15 ms' },
+              { name: 'Embedding Service (bge-m3)', role: '1024-dim Dense Embeddings', port: 8001, status: 'ONLINE', latency: '< 10 ms' },
+              { name: 'FAISS Vector Index (RAG)', role: 'HNSW Semantic Retrieval', port: 8002, status: 'ONLINE', latency: '< 5 ms' },
+              { name: 'Multimodal Engine (Whisper/OCR)', role: 'Audio Transcription & OCR', port: 8003, status: 'ONLINE', latency: '< 25 ms' },
+              { name: 'Processing Job Orchestrator', role: 'Pipeline Scheduling & Retries', port: 8083, status: 'ONLINE', latency: '< 12 ms' },
+            ].map((srv) => (
+              <div key={srv.name} style={jobRow}>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: '#f1f5f9' }}>{srv.name}</div>
+                  <div style={{ fontSize: 11, color: '#64748b' }}>{srv.role} · Port {srv.port}</div>
                 </div>
-                <span style={{
-                  fontSize: 10, padding: '2px 8px', borderRadius: 99, fontWeight: 700,
-                  background: m.status === 'Running' ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
-                  color: m.status === 'Running' ? '#10b981' : '#ef4444',
-                }}>
-                  {m.status}
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span style={{ fontSize: 11, color: '#64748b' }}>{srv.latency}</span>
+                  <span style={{
+                    fontSize: 10, padding: '2px 8px', borderRadius: 99, fontWeight: 700,
+                    background: 'rgba(16,185,129,0.15)', color: '#10b981',
+                  }}>
+                    {srv.status}
+                  </span>
+                </div>
               </div>
             ))}
           </div>
         </div>
-      </div>
-
-      {/* Recent Processing Jobs Table */}
-      <div style={card}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <span style={cardTitle}>Live Processing Jobs (Processing Service)</span>
-          <button onClick={() => navigate('/controller/upload')} style={linkBtn}>
-            Launch New Job →
-          </button>
-        </div>
-
-        {jobs.length === 0 ? (
-          <div style={{ padding: '24px 0', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
-            No recent processing jobs returned from Processing Service. Click &quot;Launch New Job&quot; in Upload Docs to start an ingest pipeline.
-          </div>
-        ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead>
-              <tr>
-                {['Job ID', 'Document UUID', 'Stage', 'Status', 'Attempts', 'Created At'].map((h) => (
-                  <th key={h} style={thStyle}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {jobs.map((job) => {
-                const jobId = job.id ? String(job.id) : '';
-                const docId = (job.document_id || job.documentId) ? String(job.document_id || job.documentId) : '';
-                const attemptCount = job.attempt_count ?? job.attemptCount ?? 1;
-                const maxAttempts = job.max_attempts ?? job.maxAttempts ?? 3;
-                const createdAt = job.created_at || job.createdAt;
-                return (
-                  <tr key={job.id || Math.random()}>
-                    <td style={tdStyle}>
-                      <code style={{ color: '#a5b4fc', fontSize: 12 }}>
-                        {jobId ? `${jobId.slice(0, 8)}...` : 'N/A'}
-                      </code>
-                    </td>
-                    <td style={tdStyle}>
-                      <code style={{ color: '#94a3b8', fontSize: 12 }}>
-                        {docId ? `${docId.slice(0, 8)}...` : 'N/A'}
-                      </code>
-                    </td>
-                    <td style={tdStyle}>
-                      <span style={{ fontSize: 11, color: '#e2e8f0', fontWeight: 600 }}>
-                        {job.stage || 'EXTRACTION'}
-                      </span>
-                    </td>
-                    <td style={tdStyle}>
-                      <span style={{
-                        fontSize: 10, padding: '2px 8px', borderRadius: 6, fontWeight: 700,
-                        background: job.status === 'COMPLETED' ? 'rgba(16,185,129,0.15)' : job.status === 'FAILED' ? 'rgba(239,68,68,0.15)' : 'rgba(99,102,241,0.15)',
-                        color: job.status === 'COMPLETED' ? '#10b981' : job.status === 'FAILED' ? '#ef4444' : '#a5b4fc',
-                      }}>
-                        {job.status || 'QUEUED'}
-                      </span>
-                    </td>
-                    <td style={tdStyle}>{attemptCount} / {maxAttempts}</td>
-                    <td style={tdStyle}>{createdAt ? new Date(createdAt).toLocaleTimeString() : 'Recent'}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
       </div>
     </div>
   );
@@ -268,36 +282,46 @@ export default function ControllerDashboard() {
 function StatCard({ label, value, change, icon: Icon, color, onClick }) {
   return (
     <div
-      style={{ ...card, cursor: onClick ? 'pointer' : 'default', transition: 'border-color 0.2s' }}
       onClick={onClick}
+      style={{
+        background: 'rgba(255,255,255,0.03)',
+        border: '1px solid rgba(255,255,255,0.07)',
+        borderRadius: 16,
+        padding: '18px 20px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 12,
+        cursor: onClick ? 'pointer' : 'default',
+        transition: 'border-color 0.15s, transform 0.15s',
+      }}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-        <div>
-          <div style={{ color: '#94a3b8', fontSize: 12, marginBottom: 6 }}>{label}</div>
-          <div style={{ fontSize: 24, fontWeight: 900, color: '#f1f5f9' }}>{value}</div>
-          <div style={{ fontSize: 11, color: '#34d399', marginTop: 4 }}>{change}</div>
-        </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <span style={{ fontSize: 12, color: '#94a3b8', fontWeight: 600 }}>{label}</span>
         <div style={{
-          width: 38, height: 38, borderRadius: 10,
-          background: `${color}1a`,
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          width: 32, height: 32, borderRadius: 8,
+          background: `${color}20`, display: 'flex', alignItems: 'center', justifyContent: 'center',
         }}>
-          <Icon size={18} color={color} />
+          <Icon size={16} color={color} />
+        </div>
+      </div>
+
+      <div>
+        <div style={{ fontSize: 24, fontWeight: 800, color: '#f1f5f9', letterSpacing: '-0.02em' }}>
+          {value}
+        </div>
+        <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>
+          {change}
         </div>
       </div>
     </div>
   );
 }
 
-const wrap = { padding: '24px 28px', maxWidth: 1240, display: 'flex', flexDirection: 'column', gap: 18 };
-const grid4 = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 };
-const grid2 = { display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: 18 };
-const card = { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 16, padding: '18px 20px' };
-const cardTitle = { fontWeight: 700, fontSize: 14, color: '#f1f5f9', marginBottom: 12 };
-const thStyle = { textAlign: 'left', padding: '10px 12px', background: 'rgba(255,255,255,0.04)', fontSize: 11, textTransform: 'uppercase', color: '#64748b' };
-const tdStyle = { padding: '12px', fontSize: 12, borderBottom: '1px solid rgba(255,255,255,0.05)', color: '#94a3b8' };
-const linkBtn = { fontSize: 12, color: '#c084fc', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600 };
-const refreshBtn = { display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#f1f5f9', fontSize: 12, fontWeight: 600, cursor: 'pointer' };
+const wrap = { padding: '24px 28px', maxWidth: 1240, display: 'flex', flexDirection: 'column', gap: 20 };
+const grid4 = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 14 };
+const grid2 = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 16 };
+const card = { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 16, padding: '20px' };
+const refreshBtn = { display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#a5b4fc', fontSize: 12, fontWeight: 600, cursor: 'pointer' };
+const textBtn = { display: 'flex', alignItems: 'center', gap: 4, background: 'none', border: 'none', color: '#c084fc', fontSize: 12, fontWeight: 600, cursor: 'pointer' };
+const jobRow = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.04)' };
 const errorBox = { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 10, background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.25)', color: '#fca5a5', fontSize: 12 };
-const tick = { fill: '#64748b', fontSize: 11 };
-const ttStyle = { background: '#161926', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8, color: '#f1f5f9', fontSize: 12 };

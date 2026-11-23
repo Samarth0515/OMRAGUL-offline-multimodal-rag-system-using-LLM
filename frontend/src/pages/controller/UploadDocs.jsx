@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  Upload, FileText, Image, Mic, Video, CheckCircle2,
-  AlertCircle, Loader2, ArrowRight, RefreshCw,
+  Upload, FileText, Image as ImageIcon, Mic, Video, CheckCircle2,
+  AlertCircle, Loader2, RefreshCw, X, FolderUp,
+  FileCheck, Play, RotateCcw, Ban, Trash2
 } from 'lucide-react';
 import { documentApi } from '../../api/services/documentApi';
 import { processingApi } from '../../api/services/processingApi';
@@ -13,7 +14,8 @@ const MODULES = [
     id: 'documents',
     title: 'Document Corpus',
     description: 'Process PDFs, Word Files, Text',
-    formats: ['PDF', 'DOCX', 'TXT'],
+    accept: '.pdf,.docx,.doc,.txt,.md',
+    formats: ['PDF', 'DOCX', 'TXT', 'MD'],
     icon: FileText,
     color: '#6366f1',
   },
@@ -21,15 +23,17 @@ const MODULES = [
     id: 'visual',
     title: 'Visual Assets',
     description: 'Analyze Photos, Charts, Diagrams',
-    formats: ['PNG', 'JPG', 'BMP'],
-    icon: Image,
+    accept: '.png,.jpg,.jpeg,.bmp,.webp',
+    formats: ['PNG', 'JPG', 'BMP', 'WEBP'],
+    icon: ImageIcon,
     color: '#10b981',
   },
   {
     id: 'audio',
     title: 'Audio Streams',
     description: 'Transcribe Audio Logs, Interviews',
-    formats: ['MP3', 'WAV', 'FLAC'],
+    accept: '.mp3,.wav,.flac,.m4a,.ogg',
+    formats: ['MP3', 'WAV', 'FLAC', 'OGG'],
     icon: Mic,
     color: '#f59e0b',
   },
@@ -37,159 +41,371 @@ const MODULES = [
     id: 'video',
     title: 'Video Content',
     description: 'Index and Analyze Video Feeds',
+    accept: '.mp4,.mov,.avi,.mkv',
     formats: ['MP4', 'MOV', 'AVI'],
     icon: Video,
     color: '#a855f7',
   },
 ];
 
+async function computeSha256(file) {
+  try {
+    const buffer = await file.arrayBuffer();
+    const digest = await crypto.subtle.digest('SHA-256', buffer);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    // Fallback pseudo-hash based on file properties
+    return `sha256_${Date.now()}_${file.size}_${file.name.slice(0, 10)}`;
+  }
+}
+
+function getMimeType(filename, fileType) {
+  if (fileType) return fileType;
+  const ext = filename.split('.').pop().toLowerCase();
+  const map = {
+    pdf: 'application/pdf',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    doc: 'application/msword',
+    txt: 'text/plain',
+    md: 'text/markdown',
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    bmp: 'image/bmp',
+    webp: 'image/webp',
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+    flac: 'audio/flac',
+    ogg: 'audio/ogg',
+    mp4: 'video/mp4',
+    mov: 'video/quicktime',
+    avi: 'video/x-msvideo',
+  };
+  return map[ext] || 'application/octet-stream';
+}
+
+function formatBytes(bytes, decimals = 1) {
+  if (!bytes) return '0 B';
+  const k = 1024;
+  const dm = decimals < 0 ? 0 : decimals;
+  const sizes = ['B', 'KB', 'MB', 'GB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(dm))} ${sizes[i]}`;
+}
+
 export default function UploadDocs() {
   const { user } = useAuth();
   const [selectedModule, setSelectedModule] = useState(MODULES[0]);
-  const [filename, setFilename] = useState('Q2_Finance_Report.pdf');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [activeJob, setActiveJob] = useState(null);
-  const [jobProgress, setJobProgress] = useState(null);
+  const [queue, setQueue] = useState([]);
+  const [isProcessingQueue, setIsProcessingQueue] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
   const [error, setError] = useState(null);
+  const [successMsg, setSuccessMsg] = useState(null);
   const [recentJobs, setRecentJobs] = useState([]);
+  const [jobsLoading, setJobsLoading] = useState(false);
+  const [statusFilter, setStatusFilter] = useState('ALL');
 
-  // Fetch recent jobs
-  const fetchRecentJobs = async () => {
+  const fileInputRef = useRef(null);
+  const folderInputRef = useRef(null);
+  const pollingJobsRef = useRef(new Set());
+
+  // Fetch recent jobs from processing service
+  const fetchRecentJobs = useCallback(async () => {
+    setJobsLoading(true);
     try {
-      const data = await processingApi.getJobs(null, 0, 8);
+      const filter = statusFilter === 'ALL' ? null : statusFilter;
+      const data = await processingApi.getJobs(filter, 0, 15);
       if (data?.content) {
         setRecentJobs(data.content);
+      } else if (Array.isArray(data)) {
+        setRecentJobs(data);
       }
     } catch {
       // Quietly fall back
+    } finally {
+      setJobsLoading(false);
+    }
+  }, [statusFilter]);
+
+  useEffect(() => {
+    fetchRecentJobs();
+  }, [fetchRecentJobs]);
+
+  // Handle files added to queue
+  const addFilesToQueue = (files) => {
+    if (!files || files.length === 0) return;
+    setError(null);
+    setSuccessMsg(null);
+
+    const newItems = Array.from(files).map((file) => ({
+      id: `queue_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+      file,
+      name: file.name,
+      size: file.size,
+      type: file.type || getMimeType(file.name),
+      ext: file.name.split('.').pop().toLowerCase(),
+      status: 'IDLE', // IDLE, HASHING, REGISTERING, ENQUEUED, RUNNING, COMPLETED, FAILED, CANCELLED
+      progress: 0,
+      stage: 'Pending',
+      checksum: null,
+      docId: null,
+      jobId: null,
+      error: null,
+    }));
+
+    setQueue((prev) => [...prev, ...newItems]);
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    if (e.dataTransfer?.files) {
+      addFilesToQueue(e.dataTransfer.files);
     }
   };
 
-  useEffect(() => {
-    let ignore = false;
-    processingApi.getJobs(null, 0, 8)
-      .then((data) => {
-        if (!ignore && data?.content) {
-          setRecentJobs(data.content);
-        }
-      })
-      .catch(() => {
-        // Quietly fall back
-      });
-    return () => {
-      ignore = true;
-    };
-  }, []);
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    setIsDragOver(true);
+  };
 
-  // Poll active job status
-  useEffect(() => {
-    if (!activeJob?.id) return undefined;
-    const interval = setInterval(async () => {
+  const handleDragLeave = () => {
+    setIsDragOver(false);
+  };
+
+  const removeFromQueue = (id) => {
+    setQueue((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const clearCompleted = () => {
+    setQueue((prev) => prev.filter((item) => item.status !== 'COMPLETED'));
+  };
+
+  const clearAllQueue = () => {
+    if (isProcessingQueue) return;
+    setQueue([]);
+  };
+
+  // Process a single queue item
+  const processItem = async (item, targetKbId) => {
+    // Step 1: Hashing
+    setQueue((prev) =>
+      prev.map((q) => (q.id === item.id ? { ...q, status: 'HASHING', stage: 'Computing SHA-256', progress: 15 } : q))
+    );
+    const checksum = await computeSha256(item.file);
+
+    // Step 2: Register Document
+    setQueue((prev) =>
+      prev.map((q) => (q.id === item.id ? { ...q, status: 'REGISTERING', checksum, stage: 'Knowledge Registry', progress: 35 } : q))
+    );
+
+    const docRecord = await documentApi.createDocument({
+      knowledgeBaseId: targetKbId,
+      name: item.name,
+      originalFilename: item.name,
+      storedFilename: `omnirag_${Date.now()}_${item.name.replace(/\s+/g, '_')}`,
+      storagePath: `minio://omnirag-corpus/${item.name.replace(/\s+/g, '_')}`,
+      fileExtension: item.ext,
+      mimeType: item.type,
+      fileSizeBytes: item.size,
+      checksum,
+      ownerId: user?.userId || '00000000-0000-0000-0000-000000000001',
+    });
+
+    const docId = docRecord.id;
+
+    // Step 3: Enqueue Processing Job
+    setQueue((prev) =>
+      prev.map((q) => (q.id === item.id ? { ...q, status: 'ENQUEUED', docId, stage: 'Enqueuing Pipeline', progress: 50 } : q))
+    );
+
+    const job = await processingApi.createJob({
+      document_id: docId,
+      knowledge_base_id: targetKbId,
+      idempotency_key: `job_${docId}_${Date.now()}`,
+    });
+
+    const jobId = job.id;
+
+    setQueue((prev) =>
+      prev.map((q) => (q.id === item.id ? { ...q, status: 'RUNNING', jobId, stage: job.stage || 'EXTRACTION', progress: 65 } : q))
+    );
+
+    // Step 4: Poll status until completion
+    pollingJobsRef.current.add(jobId);
+    let attempts = 0;
+    const maxPollAttempts = 40; // 40 * 2000ms = 80 seconds
+
+    while (pollingJobsRef.current.has(jobId) && attempts < maxPollAttempts) {
+      await new Promise((res) => setTimeout(res, 2000));
+      attempts++;
+
       try {
-        const statusData = await processingApi.getJobStatus(activeJob.id);
-        setJobProgress(statusData);
-        if (statusData.status === 'COMPLETED' || statusData.status === 'FAILED' || statusData.status === 'CANCELLED') {
-          clearInterval(interval);
-          fetchRecentJobs();
+        const statusRes = await processingApi.getJobStatus(jobId);
+        const curStatus = statusRes.status || statusRes.data_status;
+        const curStage = statusRes.stage || statusRes.current_step || 'PROCESSING';
+
+        if (curStatus === 'COMPLETED') {
+          pollingJobsRef.current.delete(jobId);
+          setQueue((prev) =>
+            prev.map((q) => (q.id === item.id ? { ...q, status: 'COMPLETED', stage: 'Indexed & Ready', progress: 100 } : q))
+          );
+          break;
+        } else if (curStatus === 'FAILED' || curStatus === 'CANCELLED') {
+          pollingJobsRef.current.delete(jobId);
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id
+                ? { ...q, status: curStatus, stage: curStatus, error: statusRes.error_message || 'Processing aborted' }
+                : q
+            )
+          );
+          break;
+        } else {
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id
+                ? { ...q, stage: curStage, progress: Math.min(65 + attempts * 3, 95) }
+                : q
+            )
+          );
         }
       } catch {
-        // Keep polling
+        // Continue polling
       }
-    }, 2500);
+    }
 
-    return () => clearInterval(interval);
-  }, [activeJob?.id]);
+    if (attempts >= maxPollAttempts) {
+      pollingJobsRef.current.delete(jobId);
+      setQueue((prev) =>
+        prev.map((q) => (q.id === item.id ? { ...q, status: 'RUNNING', stage: 'Background Ingestion Active' } : q))
+      );
+    }
+  };
 
-  const handleStartPipeline = async (e) => {
-    e?.preventDefault();
-    if (!filename.trim()) {
-      setError('Please provide a document filename.');
+  // Start processing entire queue
+  const handleStartBatch = async () => {
+    const pendingItems = queue.filter((item) => item.status === 'IDLE' || item.status === 'FAILED');
+    if (pendingItems.length === 0) {
+      setError('No pending files to process in the queue.');
       return;
     }
 
-    setIsSubmitting(true);
+    setIsProcessingQueue(true);
     setError(null);
-    setActiveJob(null);
-    setJobProgress(null);
+    setSuccessMsg(null);
 
     try {
-      // Step 1: Create or fetch knowledge base
-      let kbId;
+      // Resolve knowledge base
+      let targetKbId;
       try {
         const kbs = await documentApi.getKnowledgeBases();
         if (kbs && kbs.length > 0) {
-          kbId = kbs[0].id;
+          targetKbId = kbs[0].id;
         } else {
           const newKb = await documentApi.createKnowledgeBase({
-            name: 'Default Knowledge Base',
-            description: 'Primary workspace corpus',
-            slug: 'default-kb',
+            name: 'Primary Enterprise Corpus',
+            description: 'Auto-provisioned default multimodal knowledge store',
+            slug: 'primary-corpus',
           });
-          kbId = newKb.id;
+          targetKbId = newKb.id;
         }
       } catch {
-        kbId = '00000000-0000-0000-0000-000000000001';
+        targetKbId = '00000000-0000-0000-0000-000000000001';
       }
 
-      // Step 2: Register Document in Knowledge Service
-      const ext = filename.split('.').pop() || 'pdf';
-      const docRecord = await documentApi.createDocument({
-        knowledgeBaseId: kbId,
-        name: filename.trim(),
-        originalFilename: filename.trim(),
-        storedFilename: `omnirag_${Date.now()}_${filename.trim()}`,
-        storagePath: `minio://omnirag-corpus/${filename.trim()}`,
-        fileExtension: ext,
-        mimeType: ext === 'pdf' ? 'application/pdf' : 'text/plain',
-        fileSizeBytes: 2048576,
-        checksum: 'sha256_mock_hash_for_verification',
-        ownerId: user?.userId || '00000000-0000-0000-0000-000000000001',
-      });
+      // Process files sequentially to maintain predictable pipeline load
+      for (const item of pendingItems) {
+        try {
+          await processItem(item, targetKbId);
+        } catch (itemErr) {
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id
+                ? { ...q, status: 'FAILED', stage: 'Failed', error: extractErrorMessage(itemErr) }
+                : q
+            )
+          );
+        }
+      }
 
-      // Step 3: Trigger Processing Job
-      const job = await processingApi.createJob({
-        document_id: docRecord.id,
-        knowledge_base_id: kbId,
-        idempotency_key: `job_${docRecord.id}_${Date.now()}`,
-      });
-
-      setActiveJob(job);
-      setJobProgress({
-        status: job.status || 'QUEUED',
-        stage: job.stage || 'INGESTION',
-        currentStep: 'Job enqueued for extraction',
-      });
+      setSuccessMsg('Batch ingestion completed! Review indexed documents in the table below.');
       fetchRecentJobs();
     } catch (err) {
-      setError(extractErrorMessage(err));
+      setError(`Batch launch error: ${extractErrorMessage(err)}`);
     } finally {
-      setIsSubmitting(false);
+      setIsProcessingQueue(false);
     }
   };
 
+  // Cancel an active job
+  const handleCancelJob = async (jobId, queueItemId = null) => {
+    try {
+      pollingJobsRef.current.delete(jobId);
+      await processingApi.cancelJob(jobId);
+      if (queueItemId) {
+        setQueue((prev) =>
+          prev.map((q) => (q.id === queueItemId ? { ...q, status: 'CANCELLED', stage: 'Cancelled' } : q))
+        );
+      }
+      fetchRecentJobs();
+    } catch (err) {
+      setError(`Cancel failed: ${extractErrorMessage(err)}`);
+    }
+  };
+
+  // Retry a failed job
+  const handleRetryJob = async (jobId) => {
+    try {
+      await processingApi.retryJob(jobId);
+      fetchRecentJobs();
+    } catch (err) {
+      setError(`Retry failed: ${extractErrorMessage(err)}`);
+    }
+  };
+
+  const idleCount = queue.filter((i) => i.status === 'IDLE').length;
+  const completedCount = queue.filter((i) => i.status === 'COMPLETED').length;
+  const runningCount = queue.filter((i) => i.status === 'RUNNING' || i.status === 'HASHING' || i.status === 'REGISTERING').length;
+
   return (
     <div style={wrap}>
-      {/* Page Header */}
+      {/* Header */}
       <div>
-        <h2 style={{ fontWeight: 800, fontSize: 22, color: '#f1f5f9' }}>Multi-Modal Document Ingestion</h2>
+        <h2 style={{ fontWeight: 800, fontSize: 22, color: '#f1f5f9', letterSpacing: '-0.02em' }}>
+          Multimodal Document Ingestion &amp; Batch Pipeline
+        </h2>
         <p style={{ color: '#64748b', fontSize: 13, marginTop: 4 }}>
-          Orchestrate OCR text extraction, chunk splitting, embedding generation, and vector indexing
+          Drag-and-drop documents, audio clips, images, and video feeds. Client computes SHA-256 integrity checksums, registers corpus records, and monitors vectorization pipelines.
         </p>
       </div>
 
       {error && (
         <div style={errorBox}>
-          <AlertCircle size={15} color="#ef4444" style={{ flexShrink: 0 }} />
-          <span>Pipeline Error: {error}</span>
+          <AlertCircle size={16} color="#ef4444" style={{ flexShrink: 0 }} />
+          <span style={{ flex: 1 }}>{error}</span>
+          <button onClick={() => setError(null)} style={{ background: 'none', border: 'none', color: '#fca5a5', cursor: 'pointer' }}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {successMsg && (
+        <div style={successBox}>
+          <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0 }} />
+          <span style={{ flex: 1 }}>{successMsg}</span>
+          <button onClick={() => setSuccessMsg(null)} style={{ background: 'none', border: 'none', color: '#6ee7b7', cursor: 'pointer' }}>
+            <X size={14} />
+          </button>
         </div>
       )}
 
       {/* Module Selector */}
       <div>
-        <span style={{ fontSize: 12, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: 12 }}>
-          1. Select Ingestion Module
-        </span>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
+        <span style={sectionLabel}>1. Ingestion Pipeline Modality</span>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
           {MODULES.map((mod) => {
             const isSelected = selectedModule.id === mod.id;
             const Icon = mod.icon;
@@ -200,14 +416,14 @@ export default function UploadDocs() {
                 style={{
                   ...moduleCard,
                   borderColor: isSelected ? mod.color : 'rgba(255,255,255,0.08)',
-                  background: isSelected ? `${mod.color}10` : 'rgba(255,255,255,0.03)',
+                  background: isSelected ? `${mod.color}15` : 'rgba(255,255,255,0.02)',
                   cursor: 'pointer',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
                   <div style={{
                     width: 34, height: 34, borderRadius: 8,
-                    background: `${mod.color}20`, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    background: `${mod.color}25`, display: 'flex', alignItems: 'center', justifyContent: 'center',
                   }}>
                     <Icon size={18} color={mod.color} />
                   </div>
@@ -225,153 +441,348 @@ export default function UploadDocs() {
         </div>
       </div>
 
-      {/* Upload & Pipeline Trigger Form */}
+      {/* Drag & Drop Upload Zone */}
       <div style={card}>
-        <span style={{ fontSize: 12, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: 14 }}>
-          2. Document Registration &amp; Pipeline Launch
-        </span>
+        <span style={sectionLabel}>2. Batch Staging &amp; File Ingestion Queue</span>
 
-        <form onSubmit={handleStartPipeline} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div>
-            <label style={{ fontSize: 12, color: '#94a3b8', display: 'block', marginBottom: 6, fontWeight: 600 }}>
-              Document Filename (with extension)
-            </label>
-            <input
-              value={filename}
-              onChange={(e) => setFilename(e.target.value)}
-              placeholder="e.g. Compliance_Report_2026.pdf"
-              style={inputStyle}
-              required
-            />
+        <div
+          onDrop={handleDrop}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          style={{
+            ...dropZone,
+            borderColor: isDragOver ? '#7c3aed' : 'rgba(255,255,255,0.12)',
+            background: isDragOver ? 'rgba(124,58,237,0.08)' : 'rgba(255,255,255,0.015)',
+          }}
+        >
+          <div style={{
+            width: 52, height: 52, borderRadius: 16,
+            background: 'rgba(124,58,237,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center',
+            marginBottom: 12, border: '1px solid rgba(124,58,237,0.3)',
+          }}>
+            <Upload size={24} color="#c084fc" />
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, paddingTop: 6 }}>
-            <span style={{ fontSize: 12, color: '#64748b' }}>
-              Target Pipeline: <strong>{selectedModule.title}</strong> (Auto-extract + FAISS HNSW Embedding)
-            </span>
+          <h3 style={{ fontSize: 15, fontWeight: 700, color: '#f1f5f9', margin: '0 0 4px' }}>
+            Drag &amp; Drop files or directories here
+          </h3>
+          <p style={{ fontSize: 12, color: '#64748b', margin: '0 0 16px', textAlign: 'center', maxWidth: 440 }}>
+            Supports PDF, DOCX, TXT, PNG, JPG, MP3, WAV, FLAC, and MP4. Files are SHA-256 hashed locally before pipeline dispatch.
+          </p>
+
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              style={selectBtn}
+            >
+              <FileCheck size={14} /> Select Files
+            </button>
 
             <button
-              type="submit"
-              disabled={isSubmitting}
-              style={{ ...submitBtn, opacity: isSubmitting ? 0.7 : 1 }}
+              type="button"
+              onClick={() => folderInputRef.current?.click()}
+              style={ghostBtn}
             >
-              {isSubmitting ? (
-                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Loader2 size={16} style={{ animation: 'spin 0.8s linear infinite' }} /> Initializing Pipeline...
-                </span>
-              ) : (
-                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Upload size={16} /> START MULTI-MODAL PIPELINE <ArrowRight size={15} />
-                </span>
-              )}
+              <FolderUp size={14} /> Select Folder / Directory
             </button>
           </div>
-        </form>
 
-        {/* Live Active Pipeline Tracker */}
-        {activeJob && (
-          <div style={activeJobCard}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept={selectedModule.accept}
+            style={{ display: 'none' }}
+            onChange={(e) => addFilesToQueue(e.target.files)}
+          />
+          <input
+            ref={folderInputRef}
+            type="file"
+            webkitdirectory="true"
+            directory="true"
+            multiple
+            style={{ display: 'none' }}
+            onChange={(e) => addFilesToQueue(e.target.files)}
+          />
+        </div>
+
+        {/* Queue Items List */}
+        {queue.length > 0 && (
+          <div style={{ marginTop: 20 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <CheckCircle2 size={16} color="#34d399" />
                 <span style={{ fontWeight: 700, fontSize: 13, color: '#f1f5f9' }}>
-                  Active Job ID: <code style={{ color: '#c084fc' }}>{activeJob.id}</code>
+                  Staged Files ({queue.length})
                 </span>
+                {idleCount > 0 && <span style={counterBadge}>{idleCount} Ready</span>}
+                {runningCount > 0 && <span style={{ ...counterBadge, background: 'rgba(99,102,241,0.2)', color: '#818cf8' }}>{runningCount} Running</span>}
+                {completedCount > 0 && <span style={{ ...counterBadge, background: 'rgba(16,185,129,0.2)', color: '#34d399' }}>{completedCount} Done</span>}
               </div>
-              <span style={{
-                fontSize: 11, padding: '3px 9px', borderRadius: 99, fontWeight: 700,
-                background: jobProgress?.status === 'COMPLETED' ? 'rgba(16,185,129,0.15)' : 'rgba(99,102,241,0.15)',
-                color: jobProgress?.status === 'COMPLETED' ? '#10b981' : '#a5b4fc',
-              }}>
-                {jobProgress?.status || 'QUEUED'}
-              </span>
+
+              <div style={{ display: 'flex', gap: 8 }}>
+                {completedCount > 0 && (
+                  <button onClick={clearCompleted} style={smallGhostBtn}>
+                    Clear Completed
+                  </button>
+                )}
+                {!isProcessingQueue && (
+                  <button onClick={clearAllQueue} style={{ ...smallGhostBtn, color: '#ef4444' }}>
+                    <Trash2 size={12} /> Clear Queue
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleStartBatch}
+                  disabled={isProcessingQueue || idleCount === 0}
+                  style={{
+                    ...primaryActionBtn,
+                    opacity: (isProcessingQueue || idleCount === 0) ? 0.6 : 1,
+                    cursor: (isProcessingQueue || idleCount === 0) ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  {isProcessingQueue ? (
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Loader2 size={14} style={{ animation: 'spin 0.8s linear infinite' }} /> Processing Batch...
+                    </span>
+                  ) : (
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Play size={13} fill="#fff" /> Start Batch Ingestion ({idleCount})
+                    </span>
+                  )}
+                </button>
+              </div>
             </div>
 
-            <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 8 }}>
-              Stage: <strong style={{ color: '#f1f5f9' }}>{jobProgress?.stage || 'INGESTION'}</strong> · Step: {jobProgress?.currentStep || 'Initializing'}
-            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 320, overflowY: 'auto' }}>
+              {queue.map((item) => (
+                <div key={item.id} style={queueItemStyle}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 200, flex: 1 }}>
+                    <FileText size={18} color="#a5b4fc" style={{ flexShrink: 0 }} />
+                    <div style={{ overflow: 'hidden' }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: '#f1f5f9', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
+                        {item.name}
+                      </div>
+                      <div style={{ fontSize: 11, color: '#64748b' }}>
+                        {formatBytes(item.size)} · {item.type}
+                        {item.checksum && <span> · SHA: <code>{item.checksum.slice(0, 8)}...</code></span>}
+                      </div>
+                    </div>
+                  </div>
 
-            <div style={{ height: 6, background: 'rgba(255,255,255,0.06)', borderRadius: 99, overflow: 'hidden' }}>
-              <div style={{
-                height: '100%',
-                width: jobProgress?.status === 'COMPLETED' ? '100%' : '65%',
-                background: 'linear-gradient(90deg, #7c3aed, #60a5fa)',
-                borderRadius: 99,
-                transition: 'width 0.4s ease',
-              }} />
+                  {/* Stage and Progress */}
+                  <div style={{ width: 180, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+                      <span style={{ color: '#94a3b8', fontWeight: 500 }}>{item.stage}</span>
+                      <span style={{ color: '#cbd5e1', fontWeight: 700 }}>{item.progress}%</span>
+                    </div>
+                    <div style={{ height: 4, background: 'rgba(255,255,255,0.06)', borderRadius: 99, overflow: 'hidden' }}>
+                      <div style={{
+                        height: '100%',
+                        width: `${item.progress}%`,
+                        background: item.status === 'FAILED' ? '#ef4444' : item.status === 'COMPLETED' ? '#10b981' : 'linear-gradient(90deg, #7c3aed, #60a5fa)',
+                        borderRadius: 99,
+                        transition: 'width 0.3s ease',
+                      }} />
+                    </div>
+                  </div>
+
+                  {/* Status Badge */}
+                  <div style={{ width: 100, textAlign: 'center' }}>
+                    <span style={{
+                      fontSize: 10, padding: '3px 8px', borderRadius: 99, fontWeight: 700,
+                      background: item.status === 'COMPLETED' ? 'rgba(16,185,129,0.15)' : item.status === 'FAILED' ? 'rgba(239,68,68,0.15)' : item.status === 'RUNNING' ? 'rgba(99,102,241,0.15)' : 'rgba(255,255,255,0.05)',
+                      color: item.status === 'COMPLETED' ? '#10b981' : item.status === 'FAILED' ? '#ef4444' : item.status === 'RUNNING' ? '#a5b4fc' : '#94a3b8',
+                    }}>
+                      {item.status}
+                    </span>
+                  </div>
+
+                  {/* Actions */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {item.jobId && item.status === 'RUNNING' && (
+                      <button
+                        onClick={() => handleCancelJob(item.jobId, item.id)}
+                        title="Cancel Job"
+                        style={iconBtnDanger}
+                      >
+                        <Ban size={13} />
+                      </button>
+                    )}
+                    {item.status === 'FAILED' && (
+                      <button
+                        onClick={() => processItem(item, '00000000-0000-0000-0000-000000000001')}
+                        title="Retry"
+                        style={iconBtn}
+                      >
+                        <RotateCcw size={13} />
+                      </button>
+                    )}
+                    {item.status !== 'RUNNING' && (
+                      <button
+                        onClick={() => removeFromQueue(item.id)}
+                        title="Remove from queue"
+                        style={iconBtn}
+                      >
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         )}
       </div>
 
-      {/* Processing Service Queue Table */}
+      {/* Processing Service Pipeline Queue Table */}
       <div style={card}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-          <span style={{ fontWeight: 700, fontSize: 14, color: '#f1f5f9' }}>
-            RAG Ingestion Queue &amp; Orchestrator Jobs
-          </span>
-          <button onClick={fetchRecentJobs} style={refreshBtn}>
-            <RefreshCw size={12} /> Sync Queue
-          </button>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <span style={{ fontWeight: 700, fontSize: 14, color: '#f1f5f9' }}>
+              Processing Service Ingestion Pipeline
+            </span>
+            <p style={{ color: '#64748b', fontSize: 12, margin: '2px 0 0' }}>
+              Live orchestrator state across document extraction, chunking, and embedding
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            {/* Status Filter */}
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              style={filterSelect}
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="QUEUED">QUEUED</option>
+              <option value="PROCESSING">PROCESSING</option>
+              <option value="COMPLETED">COMPLETED</option>
+              <option value="FAILED">FAILED</option>
+              <option value="CANCELLED">CANCELLED</option>
+            </select>
+
+            <button onClick={fetchRecentJobs} style={refreshBtn} disabled={jobsLoading}>
+              <RefreshCw size={12} style={{ animation: jobsLoading ? 'spin 1s linear infinite' : 'none' }} />
+              <span>{jobsLoading ? 'Syncing...' : 'Sync Pipeline'}</span>
+            </button>
+          </div>
         </div>
 
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-          <thead>
-            <tr>
-              {['Status', 'Job ID', 'Document UUID', 'Stage', 'Attempts', 'Created'].map((h) => (
-                <th key={h} style={thStyle}>{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {recentJobs.length === 0 ? (
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead>
               <tr>
-                <td colSpan={6} style={{ padding: '24px', textAlign: 'center', color: '#64748b' }}>
-                  No active or past jobs found in Processing Service. Launch a new pipeline above.
-                </td>
+                {['Status', 'Job ID', 'Document UUID', 'Pipeline Stage', 'Retries', 'Created', 'Actions'].map((h) => (
+                  <th key={h} style={thStyle}>{h}</th>
+                ))}
               </tr>
-            ) : (
-              recentJobs.map((j) => {
-                const jobId = j.id ? String(j.id) : '';
-                const docId = (j.document_id || j.documentId) ? String(j.document_id || j.documentId) : '';
-                const attemptCount = j.attempt_count ?? j.attemptCount ?? 1;
-                const maxAttempts = j.max_attempts ?? j.maxAttempts ?? 3;
-                const createdAt = j.created_at || j.createdAt;
-                return (
-                  <tr key={j.id || Math.random()}>
-                    <td style={tdStyle}>
-                      <span style={{
-                        fontSize: 10, padding: '2px 8px', borderRadius: 99, fontWeight: 700,
-                        background: j.status === 'COMPLETED' ? 'rgba(16,185,129,0.15)' : j.status === 'FAILED' ? 'rgba(239,68,68,0.15)' : 'rgba(99,102,241,0.15)',
-                        color: j.status === 'COMPLETED' ? '#10b981' : j.status === 'FAILED' ? '#ef4444' : '#a5b4fc',
-                      }}>
-                        {j.status || 'QUEUED'}
-                      </span>
-                    </td>
-                    <td style={tdStyle}><code>{jobId ? `${jobId.slice(0, 8)}...` : 'N/A'}</code></td>
-                    <td style={tdStyle}><code>{docId ? `${docId.slice(0, 8)}...` : 'N/A'}</code></td>
-                    <td style={tdStyle}><span style={{ fontWeight: 600, color: '#f1f5f9' }}>{j.stage || 'EXTRACTION'}</span></td>
-                    <td style={tdStyle}>{attemptCount} / {maxAttempts}</td>
-                    <td style={tdStyle}>{createdAt ? new Date(createdAt).toLocaleTimeString() : 'Recent'}</td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {recentJobs.length === 0 ? (
+                <tr>
+                  <td colSpan={7} style={{ padding: '28px', textAlign: 'center', color: '#64748b' }}>
+                    {jobsLoading ? 'Querying processing pipeline...' : 'No jobs found matching the selected filter.'}
+                  </td>
+                </tr>
+              ) : (
+                recentJobs.map((j) => {
+                  const jobId = j.id ? String(j.id) : '';
+                  const docId = (j.document_id || j.documentId) ? String(j.document_id || j.documentId) : '';
+                  const attemptCount = j.attempt_count ?? j.attemptCount ?? 1;
+                  const maxAttempts = j.max_attempts ?? j.maxAttempts ?? 3;
+                  const createdAt = j.created_at || j.createdAt;
+                  const status = j.status || 'QUEUED';
+                  const isTerminal = status === 'COMPLETED' || status === 'CANCELLED';
+                  const isFailed = status === 'FAILED';
+                  const isRunning = status === 'PROCESSING' || status === 'QUEUED';
+
+                  return (
+                    <tr key={j.id || Math.random()}>
+                      <td style={tdStyle}>
+                        <span style={{
+                          fontSize: 10, padding: '2px 8px', borderRadius: 99, fontWeight: 700,
+                          background: status === 'COMPLETED' ? 'rgba(16,185,129,0.15)' : isFailed ? 'rgba(239,68,68,0.15)' : 'rgba(99,102,241,0.15)',
+                          color: status === 'COMPLETED' ? '#10b981' : isFailed ? '#ef4444' : '#a5b4fc',
+                        }}>
+                          {status}
+                        </span>
+                      </td>
+                      <td style={tdStyle}>
+                        <code style={{ color: '#c084fc', fontSize: 11 }}>{jobId ? `${jobId.slice(0, 8)}...` : 'N/A'}</code>
+                      </td>
+                      <td style={tdStyle}>
+                        <code style={{ color: '#94a3b8', fontSize: 11 }}>{docId ? `${docId.slice(0, 8)}...` : 'N/A'}</code>
+                      </td>
+                      <td style={tdStyle}>
+                        <span style={{ fontWeight: 600, color: '#f1f5f9' }}>{j.stage || 'EXTRACTION'}</span>
+                      </td>
+                      <td style={tdStyle}>{attemptCount} / {maxAttempts}</td>
+                      <td style={tdStyle}>{createdAt ? new Date(createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Recent'}</td>
+                      <td style={tdStyle}>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          {isRunning && (
+                            <button
+                              onClick={() => handleCancelJob(jobId)}
+                              style={smallActionBtnDanger}
+                              title="Cancel pipeline execution"
+                            >
+                              <Ban size={11} /> Cancel
+                            </button>
+                          )}
+                          {isFailed && (
+                            <button
+                              onClick={() => handleRetryJob(jobId)}
+                              style={smallActionBtn}
+                              title="Retry pipeline execution"
+                            >
+                              <RotateCcw size={11} /> Retry
+                            </button>
+                          )}
+                          {isTerminal && (
+                            <span style={{ fontSize: 11, color: '#475569' }}>Terminal</span>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
 }
 
 const wrap = { padding: '24px 28px', maxWidth: 1240, display: 'flex', flexDirection: 'column', gap: 20 };
+const sectionLabel = { fontSize: 12, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: 12 };
 const card = { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 16, padding: '20px' };
 const moduleCard = { border: '1px solid rgba(255,255,255,0.08)', borderRadius: 14, padding: '16px', transition: 'all 0.2s' };
 const formatTag = { fontSize: 10, padding: '2px 7px', borderRadius: 6, background: 'rgba(255,255,255,0.06)', color: '#94a3b8', fontWeight: 600 };
-const inputStyle = { width: '100%', padding: '11px 14px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#f1f5f9', fontSize: 13, outline: 'none', boxSizing: 'border-box' };
-const submitBtn = { display: 'flex', alignItems: 'center', gap: 6, padding: '11px 24px', borderRadius: 10, border: 'none', background: 'linear-gradient(135deg,#7c3aed,#6366f1)', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer', boxShadow: '0 4px 16px rgba(124,58,237,0.3)' };
-const activeJobCard = { marginTop: 18, padding: '16px', borderRadius: 12, background: 'rgba(124,58,237,0.08)', border: '1px solid rgba(124,58,237,0.3)' };
+const dropZone = {
+  display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+  padding: '36px 20px', borderRadius: 14, border: '2px dashed rgba(255,255,255,0.12)',
+  transition: 'all 0.2s',
+};
+const selectBtn = { display: 'flex', alignItems: 'center', gap: 6, padding: '9px 18px', borderRadius: 9, background: '#7c3aed', color: '#fff', border: 'none', fontWeight: 600, fontSize: 13, cursor: 'pointer' };
+const ghostBtn = { display: 'flex', alignItems: 'center', gap: 6, padding: '9px 18px', borderRadius: 9, background: 'rgba(255,255,255,0.04)', color: '#e2e8f0', border: '1px solid rgba(255,255,255,0.1)', fontWeight: 600, fontSize: 13, cursor: 'pointer' };
+const queueItemStyle = {
+  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+  padding: '12px 14px', borderRadius: 10, background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)',
+  flexWrap: 'wrap',
+};
+const counterBadge = { fontSize: 11, padding: '2px 8px', borderRadius: 99, background: 'rgba(255,255,255,0.08)', color: '#cbd5e1', fontWeight: 600 };
+const smallGhostBtn = { display: 'flex', alignItems: 'center', gap: 4, padding: '5px 10px', borderRadius: 7, background: 'none', border: '1px solid rgba(255,255,255,0.1)', color: '#94a3b8', fontSize: 11, cursor: 'pointer' };
+const primaryActionBtn = { display: 'flex', alignItems: 'center', gap: 6, padding: '6px 14px', borderRadius: 8, background: 'linear-gradient(135deg,#7c3aed,#6366f1)', border: 'none', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer' };
+const iconBtn = { display: 'flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: 6, background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)', color: '#94a3b8', cursor: 'pointer' };
+const iconBtnDanger = { display: 'flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: 6, background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', color: '#f87171', cursor: 'pointer' };
 const thStyle = { textAlign: 'left', padding: '10px 12px', background: 'rgba(255,255,255,0.04)', fontSize: 11, textTransform: 'uppercase', color: '#64748b' };
 const tdStyle = { padding: '12px', fontSize: 12, borderBottom: '1px solid rgba(255,255,255,0.05)', color: '#94a3b8' };
 const refreshBtn = { display: 'flex', alignItems: 'center', gap: 5, padding: '5px 10px', borderRadius: 6, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#a5b4fc', fontSize: 11, cursor: 'pointer' };
+const filterSelect = { padding: '5px 8px', borderRadius: 6, border: '1px solid rgba(255,255,255,0.1)', background: '#0a0a14', color: '#cbd5e1', fontSize: 11, outline: 'none' };
+const smallActionBtn = { display: 'flex', alignItems: 'center', gap: 4, padding: '4px 8px', borderRadius: 6, border: '1px solid rgba(99,102,241,0.3)', background: 'rgba(99,102,241,0.15)', color: '#a5b4fc', fontSize: 11, cursor: 'pointer' };
+const smallActionBtnDanger = { display: 'flex', alignItems: 'center', gap: 4, padding: '4px 8px', borderRadius: 6, border: '1px solid rgba(239,68,68,0.3)', background: 'rgba(239,68,68,0.15)', color: '#fca5a5', fontSize: 11, cursor: 'pointer' };
 const errorBox = { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 10, background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.25)', color: '#fca5a5', fontSize: 12 };
+const successBox = { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 10, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.25)', color: '#6ee7b7', fontSize: 12 };

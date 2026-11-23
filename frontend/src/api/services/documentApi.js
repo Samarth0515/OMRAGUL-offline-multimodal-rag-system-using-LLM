@@ -102,6 +102,15 @@ export const documentApi = {
   },
 
   /**
+   * Get all documents owned by user
+   * @param {string} ownerId UUID
+   */
+  async getDocumentsByOwner(ownerId) {
+    const response = await apiClient.get(`/api/v1/documents/owner/${ownerId}`);
+    return response.data;
+  },
+
+  /**
    * List knowledge bases owned by current user
    */
   async getKnowledgeBases() {
@@ -125,6 +134,13 @@ export const documentApi = {
   async getKnowledgeBaseStats(id) {
     const response = await apiClient.get(`/knowledge-bases/${id}/statistics`);
     return response.data;
+  },
+
+  /**
+   * Alias for getKnowledgeBaseStats
+   */
+  async getKnowledgeBaseStatistics(id) {
+    return this.getKnowledgeBaseStats(id);
   },
 
   /**

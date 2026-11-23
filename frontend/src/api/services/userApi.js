@@ -2,6 +2,15 @@ import { apiClient } from '../client';
 
 export const userApi = {
   /**
+   * Create user by admin
+   * @param {Object} data { username, email, password, roleIds }
+   */
+  async createUser(data) {
+    const response = await apiClient.post('/api/v1/users', data);
+    return response.data;
+  },
+
+  /**
    * Get user by ID
    * @param {string} userId UUID
    */
