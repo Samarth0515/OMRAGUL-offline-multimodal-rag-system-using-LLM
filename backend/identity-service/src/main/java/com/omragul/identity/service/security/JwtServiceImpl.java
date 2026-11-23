@@ -85,6 +85,27 @@ public class JwtServiceImpl implements JwtService {
 
     @Override
     public String generateAccessToken(User user) {
+        java.util.Set<String> permissions = new java.util.HashSet<>();
+        if (user.getUserRoles() != null) {
+            for (UserRole userRole : user.getUserRoles()) {
+                if (userRole.getRole() != null && userRole.getRole().getRolePermissions() != null) {
+                    try {
+                        for (var rp : userRole.getRole().getRolePermissions()) {
+                            if (rp.getPermission() != null && rp.getPermission().getPermissionName() != null) {
+                                permissions.add(rp.getPermission().getPermissionName().name());
+                            }
+                        }
+                    } catch (Exception ignored) {
+                        // Lazy loading exception if outside transaction
+                    }
+                }
+            }
+        }
+        return generateAccessToken(user, permissions);
+    }
+
+    @Override
+    public String generateAccessToken(User user, java.util.Collection<String> permissions) {
 
         Instant now = Instant.now();
 
@@ -93,11 +114,14 @@ public class JwtServiceImpl implements JwtService {
                 ChronoUnit.MINUTES
         );
 
-        List<String> roles = user.getUserRoles()
+        List<String> roles = user.getUserRoles() == null ? List.of() : user.getUserRoles()
                 .stream()
                 .map(UserRole::getRole)
+                .filter(java.util.Objects::nonNull)
                 .map(role -> role.getRoleName().name())
                 .toList();
+
+        List<String> permsList = permissions == null ? List.of() : new java.util.ArrayList<>(permissions);
 
         return Jwts.builder()
                 .subject(user.getUserId().toString())
@@ -105,6 +129,7 @@ public class JwtServiceImpl implements JwtService {
                 .claim("username", user.getUsername())
                 .claim("email", user.getEmail())
                 .claim("roles", roles)
+                .claim("permissions", permsList)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiration))
                 .signWith(privateKey, Jwts.SIG.RS256)

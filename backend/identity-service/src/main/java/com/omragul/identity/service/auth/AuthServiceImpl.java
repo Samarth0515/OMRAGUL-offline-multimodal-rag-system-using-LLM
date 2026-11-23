@@ -43,6 +43,7 @@ public class AuthServiceImpl implements AuthService {
 
     private final UserRoleRepository userRoleRepository;
     private final RoleRepository roleRepository;
+    private final com.omragul.identity.service.security.RbacAuthorizationService rbacAuthorizationService;
 
     @Value("${identity.jwt.expiration-minutes}")
     private long jwtExpirationMinutes;
@@ -163,9 +164,10 @@ public class AuthServiceImpl implements AuthService {
         );
 
 
-        // 5. Generate access token
+        // 5. Generate access token with permissions
+        java.util.Set<String> permissions = rbacAuthorizationService.getUserPermissions(user.getUserId());
         String accessToken =
-                jwtService.generateAccessToken(user);
+                jwtService.generateAccessToken(user, permissions);
 
         // 6. Generate refresh token
         String refreshToken =
@@ -201,8 +203,9 @@ public class AuthServiceImpl implements AuthService {
         // 2.Get the user associated with the refresh token
         User user = storedRefreshToken.getUser();
 
-        // 3.Generate new JWT access token
-        String accessToken = jwtService.generateAccessToken(user);
+        // 3.Generate new JWT access token with permissions
+        java.util.Set<String> permissions = rbacAuthorizationService.getUserPermissions(user.getUserId());
+        String accessToken = jwtService.generateAccessToken(user, permissions);
 
         // 4.Revoke the old refresh token
         refreshTokenService.revokeToken(refreshToken);

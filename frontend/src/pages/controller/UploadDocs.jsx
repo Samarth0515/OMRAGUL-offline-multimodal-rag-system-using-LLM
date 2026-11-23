@@ -331,24 +331,31 @@ export default function UploadDocs() {
                 </td>
               </tr>
             ) : (
-              recentJobs.map((j) => (
-                <tr key={j.id}>
-                  <td style={tdStyle}>
-                    <span style={{
-                      fontSize: 10, padding: '2px 8px', borderRadius: 99, fontWeight: 700,
-                      background: j.status === 'COMPLETED' ? 'rgba(16,185,129,0.15)' : j.status === 'FAILED' ? 'rgba(239,68,68,0.15)' : 'rgba(99,102,241,0.15)',
-                      color: j.status === 'COMPLETED' ? '#10b981' : j.status === 'FAILED' ? '#ef4444' : '#a5b4fc',
-                    }}>
-                      {j.status}
-                    </span>
-                  </td>
-                  <td style={tdStyle}><code>{j.id.slice(0, 8)}...</code></td>
-                  <td style={tdStyle}><code>{j.documentId.slice(0, 8)}...</code></td>
-                  <td style={tdStyle}><span style={{ fontWeight: 600, color: '#f1f5f9' }}>{j.stage}</span></td>
-                  <td style={tdStyle}>{j.attemptCount || 1} / {j.maxAttempts || 3}</td>
-                  <td style={tdStyle}>{j.createdAt ? new Date(j.createdAt).toLocaleTimeString() : 'Recent'}</td>
-                </tr>
-              ))
+              recentJobs.map((j) => {
+                const jobId = j.id ? String(j.id) : '';
+                const docId = (j.document_id || j.documentId) ? String(j.document_id || j.documentId) : '';
+                const attemptCount = j.attempt_count ?? j.attemptCount ?? 1;
+                const maxAttempts = j.max_attempts ?? j.maxAttempts ?? 3;
+                const createdAt = j.created_at || j.createdAt;
+                return (
+                  <tr key={j.id || Math.random()}>
+                    <td style={tdStyle}>
+                      <span style={{
+                        fontSize: 10, padding: '2px 8px', borderRadius: 99, fontWeight: 700,
+                        background: j.status === 'COMPLETED' ? 'rgba(16,185,129,0.15)' : j.status === 'FAILED' ? 'rgba(239,68,68,0.15)' : 'rgba(99,102,241,0.15)',
+                        color: j.status === 'COMPLETED' ? '#10b981' : j.status === 'FAILED' ? '#ef4444' : '#a5b4fc',
+                      }}>
+                        {j.status || 'QUEUED'}
+                      </span>
+                    </td>
+                    <td style={tdStyle}><code>{jobId ? `${jobId.slice(0, 8)}...` : 'N/A'}</code></td>
+                    <td style={tdStyle}><code>{docId ? `${docId.slice(0, 8)}...` : 'N/A'}</code></td>
+                    <td style={tdStyle}><span style={{ fontWeight: 600, color: '#f1f5f9' }}>{j.stage || 'EXTRACTION'}</span></td>
+                    <td style={tdStyle}>{attemptCount} / {maxAttempts}</td>
+                    <td style={tdStyle}>{createdAt ? new Date(createdAt).toLocaleTimeString() : 'Recent'}</td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>

@@ -4,6 +4,7 @@ import {
   MessageSquarePlus, History, HelpCircle,
 } from 'lucide-react';
 import { SidebarShell, TopBar } from './shared/AppShell';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 
 const NAV = [
   { path: '/user/chat',    icon: MessageSquarePlus, label: 'Search / Query' },
@@ -53,7 +54,9 @@ export function UserLayout({ children }) {
           pageLabel={currentLabel}
         />
         <main style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-          {children || <Outlet />}
+          <ErrorBoundary fallbackTitle="User Workspace Error">
+            {children || <Outlet />}
+          </ErrorBoundary>
         </main>
       </div>
     </div>

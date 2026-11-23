@@ -4,6 +4,7 @@ import {
   LayoutDashboard, Upload, FlaskConical, ClipboardCheck, Cpu,
 } from 'lucide-react';
 import { SidebarShell, TopBar } from './shared/AppShell';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 
 const NAV = [
   { path: '/controller/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
@@ -57,7 +58,9 @@ export function ControllerLayout({ children }) {
           pageLabel={currentLabel}
         />
         <main style={{ flex: 1, overflowY: 'auto' }}>
-          {children || <Outlet />}
+          <ErrorBoundary fallbackTitle="Controller Workspace Error">
+            {children || <Outlet />}
+          </ErrorBoundary>
         </main>
       </div>
     </div>
