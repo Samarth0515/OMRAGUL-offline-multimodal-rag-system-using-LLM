@@ -196,23 +196,36 @@ export default function UploadDocs() {
     );
     const checksum = await computeSha256(item.file);
 
-    // Step 2: Register Document
+    // Step 2: Register Document & Upload File
     setQueue((prev) =>
-      prev.map((q) => (q.id === item.id ? { ...q, status: 'REGISTERING', checksum, stage: 'Knowledge Registry', progress: 35 } : q))
+      prev.map((q) => (q.id === item.id ? { ...q, status: 'REGISTERING', checksum, stage: 'Knowledge Registry & Upload', progress: 35 } : q))
     );
 
-    const docRecord = await documentApi.createDocument({
-      knowledgeBaseId: targetKbId,
-      name: item.name,
-      originalFilename: item.name,
-      storedFilename: `omnirag_${Date.now()}_${item.name.replace(/\s+/g, '_')}`,
-      storagePath: `minio://omnirag-corpus/${item.name.replace(/\s+/g, '_')}`,
-      fileExtension: item.ext,
-      mimeType: item.type,
-      fileSizeBytes: item.size,
-      checksum,
-      ownerId: user?.userId || '00000000-0000-0000-0000-000000000001',
-    });
+    let docRecord;
+    if (item.file) {
+      const formData = new FormData();
+      formData.append('file', item.file);
+      formData.append('knowledgeBaseId', targetKbId);
+      formData.append('name', item.name);
+      const owner = user?.user_id || user?.userId || user?.id;
+      if (owner) {
+        formData.append('ownerId', owner);
+      }
+      docRecord = await documentApi.uploadDocument(formData);
+    } else {
+      docRecord = await documentApi.createDocument({
+        knowledgeBaseId: targetKbId,
+        name: item.name,
+        originalFilename: item.name,
+        storedFilename: `omnirag_${Date.now()}_${item.name.replace(/\s+/g, '_')}`,
+        storagePath: `minio://omnirag-corpus/${item.name.replace(/\s+/g, '_')}`,
+        fileExtension: item.ext,
+        mimeType: item.type,
+        fileSizeBytes: item.size,
+        checksum,
+        ownerId: user?.user_id || user?.userId || user?.id || '71d7427c-bc80-46d9-a3fb-e5ee7d21f915',
+      });
+    }
 
     const docId = docRecord.id;
 

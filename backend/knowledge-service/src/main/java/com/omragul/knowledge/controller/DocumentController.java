@@ -14,9 +14,18 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.net.URLConnection;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.List;
 import java.util.UUID;
 
@@ -57,6 +66,93 @@ public class DocumentController {
         return ResponseEntity.ok(
                 DocumentMapper.toResponse(created)
         );
+    }
+
+    // =========================================================
+    // UPLOAD MULTIPART FILE
+    // =========================================================
+
+    @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(
+            summary = "Upload document file",
+            description = "Uploads a document file and creates its metadata record in a knowledge base"
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Document uploaded and registered successfully"),
+            @ApiResponse(responseCode = "400", description = "Invalid file or parameters")
+    })
+    public ResponseEntity<DocumentResponse> upload(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam("knowledgeBaseId") UUID knowledgeBaseId,
+            @RequestParam(value = "name", required = false) String name,
+            @RequestParam(value = "folderId", required = false) UUID folderId,
+            @RequestParam(value = "categoryId", required = false) UUID categoryId,
+            @RequestParam(value = "ownerId", required = false) UUID ownerId
+    ) throws IOException, NoSuchAlgorithmException {
+        if (file.isEmpty()) {
+            return ResponseEntity.badRequest().build();
+        }
+
+        String originalFilename = file.getOriginalFilename();
+        if (originalFilename == null || originalFilename.isBlank()) {
+            originalFilename = "uploaded_file";
+        }
+        if (name == null || name.isBlank()) {
+            name = originalFilename;
+        }
+
+        String ext = "";
+        int dotIdx = originalFilename.lastIndexOf('.');
+        if (dotIdx > 0 && dotIdx < originalFilename.length() - 1) {
+            ext = originalFilename.substring(dotIdx + 1).toLowerCase();
+        }
+
+        String mimeType = file.getContentType();
+        if (mimeType == null || mimeType.isBlank()) {
+            mimeType = URLConnection.guessContentTypeFromName(originalFilename);
+            if (mimeType == null) {
+                mimeType = "application/octet-stream";
+            }
+        }
+
+        byte[] bytes = file.getBytes();
+        long size = bytes.length;
+
+        // Compute SHA-256
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        byte[] hash = md.digest(bytes);
+        StringBuilder hexString = new StringBuilder();
+        for (byte b : hash) {
+            String hex = Integer.toHexString(0xff & b);
+            if (hex.length() == 1) hexString.append('0');
+            hexString.append(hex);
+        }
+        String checksum = hexString.toString();
+
+        // Target directory: storage/corpus/{knowledgeBaseId}
+        Path targetDir = Paths.get("storage", "corpus", knowledgeBaseId.toString());
+        Files.createDirectories(targetDir);
+
+        String storedFilename = UUID.randomUUID() + "_" + originalFilename.replaceAll("\\s+", "_");
+        Path targetPath = targetDir.resolve(storedFilename);
+        Files.write(targetPath, bytes);
+
+        Document doc = new Document();
+        doc.setKnowledgeBaseId(knowledgeBaseId);
+        doc.setFolderId(folderId);
+        doc.setCategoryId(categoryId);
+        doc.setName(name);
+        doc.setOriginalFilename(originalFilename);
+        doc.setStoredFilename(storedFilename);
+        doc.setStoragePath(targetPath.toAbsolutePath().toString());
+        doc.setFileExtension(ext);
+        doc.setMimeType(mimeType);
+        doc.setFileSizeBytes(size);
+        doc.setChecksum(checksum);
+        doc.setOwnerId(ownerId != null ? ownerId : UUID.fromString("71d7427c-bc80-46d9-a3fb-e5ee7d21f915"));
+
+        Document created = documentService.create(doc);
+        return ResponseEntity.ok(DocumentMapper.toResponse(created));
     }
 
     // =========================================================

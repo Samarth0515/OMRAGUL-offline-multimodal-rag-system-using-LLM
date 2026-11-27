@@ -83,6 +83,12 @@ export default function AdminAnalytics() {
   const usage = dashboard?.usage || usageAnalytics;
   const users = dashboard?.users;
 
+  const totalTokens = usage?.totalTokens ?? usage?.total_tokens ?? 0;
+  const distinctModels = usage?.distinctModels ?? usage?.distinct_models ?? 1;
+  const avgDurationMs = queries?.avgDurationMs ?? queries?.avg_duration_ms;
+  const activeUsers = users?.activeUsers ?? users?.active_users ?? 0;
+  const newRegistrations = users?.newRegistrations ?? users?.new_registrations ?? 0;
+
   // Real breakdown data for charts
   const docStatusData = [
     { name: 'Processed', value: docs?.processed || 0, color: '#10b981' },
@@ -158,10 +164,10 @@ export default function AdminAnalytics() {
         />
         <KpiCard
           label="Total Tokens Ingested"
-          value={loading ? '...' : usage?.totalTokens ? `${(usage.totalTokens / 1000).toFixed(1)}k` : '0k'}
+          value={loading ? '...' : usage ? `${(totalTokens / 1000).toFixed(1)}k` : '0k'}
           icon={Database}
           color="#8b5cf6"
-          trend={`${usage?.distinctModels || 1} models`}
+          trend={`${distinctModels} models`}
         />
         <KpiCard
           label="Total Queries"
@@ -172,7 +178,7 @@ export default function AdminAnalytics() {
         />
         <KpiCard
           label="Avg Latency"
-          value={loading ? '...' : queries?.avgDurationMs ? `${Math.round(queries.avgDurationMs)} ms` : '0 ms'}
+          value={loading ? '...' : avgDurationMs ? `${Math.round(avgDurationMs)} ms` : '0 ms'}
           icon={Zap}
           color="#f59e0b"
           trend="HNSW Sub-50ms"
@@ -186,10 +192,10 @@ export default function AdminAnalytics() {
         />
         <KpiCard
           label="Active Users"
-          value={loading ? '...' : (users?.activeUsers || 0).toString()}
+          value={loading ? '...' : activeUsers.toString()}
           icon={Users}
           color="#10b981"
-          trend={`${users?.newRegistrations || 0} registered`}
+          trend={`${newRegistrations} registered`}
         />
       </div>
 

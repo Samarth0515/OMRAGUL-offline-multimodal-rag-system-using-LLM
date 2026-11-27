@@ -49,6 +49,12 @@ export default function UserManagement() {
 
     try {
       const data = await userApi.getUserById(id);
+      try {
+        const roles = await userApi.getUserRoles(id);
+        data.roles = roles;
+      } catch (roleErr) {
+        console.warn('Could not load user roles:', roleErr);
+      }
       setLiveUser(data);
     } catch (err) {
       setError(extractErrorMessage(err));
@@ -59,7 +65,7 @@ export default function UserManagement() {
 
   const handleToggleLock = async () => {
     if (!liveUser) return;
-    const userId = liveUser.userId || liveUser.id;
+    const userId = liveUser.user_id || liveUser.userId || liveUser.id;
     setActionLoading(true);
     setError(null);
     setSuccess(null);
@@ -84,7 +90,7 @@ export default function UserManagement() {
 
   const handleRestoreUser = async () => {
     if (!liveUser) return;
-    const userId = liveUser.userId || liveUser.id;
+    const userId = liveUser.user_id || liveUser.userId || liveUser.id;
     setActionLoading(true);
     setError(null);
     setSuccess(null);
@@ -102,7 +108,7 @@ export default function UserManagement() {
   const handleDeleteUser = async () => {
     if (!liveUser) return;
     if (!window.confirm(`Are you sure you want to soft-delete user "${liveUser.username}"?`)) return;
-    const userId = liveUser.userId || liveUser.id;
+    const userId = liveUser.user_id || liveUser.userId || liveUser.id;
     setActionLoading(true);
     setError(null);
     setSuccess(null);
@@ -127,14 +133,24 @@ export default function UserManagement() {
         username: newUsername.trim(),
         email: newEmail.trim(),
         password: newPassword,
-        roleIds: [newRoleId],
       });
-      setSuccess(`New enterprise user "${created.username || newUsername}" created successfully! UUID: ${created.userId || created.id}`);
+      const createdId = created.user_id || created.userId || created.id;
+      
+      // If a non-USER role was selected, assign it
+      if (newRoleId && newRoleId !== ROLES[0].id) {
+        try {
+          await userApi.assignRole(createdId, newRoleId);
+        } catch (roleAssignErr) {
+          console.warn('Role assign failed after creation:', roleAssignErr);
+        }
+      }
+
+      setSuccess(`New enterprise user "${created.username || newUsername}" created successfully! UUID: ${createdId}`);
       setShowCreateModal(false);
       setNewUsername('');
       setNewEmail('');
-      setLookupId(created.userId || created.id);
-      handleLookup(created.userId || created.id);
+      setLookupId(createdId);
+      handleLookup(createdId);
     } catch (err) {
       setError(extractErrorMessage(err));
     } finally {
@@ -313,13 +329,13 @@ export default function UserManagement() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, marginTop: 16, paddingTop: 14, borderTop: '1px solid rgba(255,255,255,0.06)' }}>
               <div>
                 <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>User UUID</span>
-                <code style={{ fontSize: 11, color: '#cbd5e1' }}>{liveUser.userId || liveUser.id}</code>
+                <code style={{ fontSize: 11, color: '#cbd5e1' }}>{liveUser.user_id || liveUser.userId || liveUser.id}</code>
               </div>
               <div>
                 <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Assigned Roles</span>
                 <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 3 }}>
                   {(liveUser.roles || ['USER']).map((r) => {
-                    const rName = typeof r === 'string' ? r : r.roleName || r.name;
+                    const rName = typeof r === 'string' ? r : (r.roleName || r.role_name || r.name);
                     return (
                       <span key={rName} style={roleBadge}>
                         {rName}

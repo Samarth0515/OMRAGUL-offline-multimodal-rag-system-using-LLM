@@ -37,9 +37,9 @@ processing:
   knowledge-service:
     url: ${KNOWLEDGE_SERVICE_URL:http://localhost:8082}
   multimodal-service:
-    url: ${MULTIMODAL_SERVICE_URL:http://localhost:8004}
+    url: ${MULTIMODAL_SERVICE_URL:http://localhost:8003}
   embedding-service:
-    url: ${EMBEDDING_SERVICE_URL:http://localhost:8003}
+    url: ${EMBEDDING_SERVICE_URL:http://localhost:8001}
   rag-service:
     url: ${RAG_SERVICE_URL:http://localhost:8002}
 

@@ -48,7 +48,13 @@ export default function AdminDashboard() {
   const queries = dashboard?.queries;
   const usage = dashboard?.usage;
   const users = dashboard?.users;
-  const dataStatus = dashboard?.dataStatus || 'AVAILABLE';
+  const dataStatus = dashboard?.dataStatus || dashboard?.data_status || 'AVAILABLE';
+
+  const totalTokens = usage?.totalTokens ?? usage?.total_tokens ?? 0;
+  const distinctModels = usage?.distinctModels ?? usage?.distinct_models ?? 1;
+  const avgDurationMs = queries?.avgDurationMs ?? queries?.avg_duration_ms;
+  const activeUsers = users?.activeUsers ?? users?.active_users ?? 0;
+  const newRegistrations = users?.newRegistrations ?? users?.new_registrations ?? 0;
 
   return (
     <div style={wrap}>
@@ -102,8 +108,8 @@ export default function AdminDashboard() {
         />
         <StatCard
           label="Total Tokens Ingested"
-          value={loading ? '...' : usage ? `${(usage.totalTokens / 1000).toFixed(1)}k` : '0k'}
-          change={usage ? `${usage.distinctModels || 1} models active` : 'Vector representations'}
+          value={loading ? '...' : usage ? `${(totalTokens / 1000).toFixed(1)}k` : '0k'}
+          change={usage ? `${distinctModels} models active` : 'Vector representations'}
           icon={Database}
           color="#8b5cf6"
           onClick={() => navigate('/admin/analytics')}
@@ -118,7 +124,7 @@ export default function AdminDashboard() {
         />
         <StatCard
           label="Avg RAG Latency"
-          value={loading ? '...' : queries?.avgDurationMs ? `${Math.round(queries.avgDurationMs)} ms` : '0 ms'}
+          value={loading ? '...' : avgDurationMs ? `${Math.round(avgDurationMs)} ms` : '0 ms'}
           change="Sub-50ms HNSW index"
           icon={Zap}
           color="#f59e0b"
@@ -126,8 +132,8 @@ export default function AdminDashboard() {
         />
         <StatCard
           label="Registered Users"
-          value={loading ? '...' : users ? users.activeUsers.toLocaleString() : '0'}
-          change={users ? `${users.newRegistrations || 0} new registrations` : 'Identity store'}
+          value={loading ? '...' : users ? activeUsers.toLocaleString() : '0'}
+          change={users ? `${newRegistrations} new registrations` : 'Identity store'}
           icon={Users}
           color="#10b981"
           onClick={() => navigate('/admin/users')}

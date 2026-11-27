@@ -207,5 +207,7 @@ Desktop.ini
 
 /scripts/
 /docs/
+/scratch/
 
 matrix_results.json
+backend/knowledge-service/storage/

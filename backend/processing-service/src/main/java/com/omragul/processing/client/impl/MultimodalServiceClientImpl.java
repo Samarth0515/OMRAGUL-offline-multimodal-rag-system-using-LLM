@@ -38,7 +38,7 @@ public class MultimodalServiceClientImpl implements MultimodalServiceClient {
     private final RestClient restClient;
 
     public MultimodalServiceClientImpl(
-            @Value("${processing.multimodal-service.url:http://localhost:8004}") String baseUrl,
+            @Value("${processing.multimodal-service.url:http://localhost:8003}") String baseUrl,
             @Value("${processing.orchestration.connect-timeout-ms:5000}") int connectTimeoutMs,
             @Value("${processing.orchestration.read-timeout-ms:30000}") int readTimeoutMs
     ) {
@@ -173,23 +173,48 @@ public class MultimodalServiceClientImpl implements MultimodalServiceClient {
 
     private byte[] loadDocumentBytes(DocumentDto document) {
         String pathStr = document.getStoragePath();
+        File file = null;
         if (pathStr != null && !pathStr.isBlank()) {
-            File file = new File(pathStr);
-            if (file.exists() && file.isFile()) {
-                try {
-                    return Files.readAllBytes(file.toPath());
-                } catch (IOException e) {
-                    log.error("Failed to read document file at path {}: {}", pathStr, e.getMessage());
-                }
+            file = new File(pathStr);
+            if (!file.exists()) {
+                file = new File("storage/corpus", pathStr);
             }
         }
 
-        // If file not on local disk, check if name/originalFilename contains mock/inline text for testing
-        if (document.getName() != null) {
+        if ((file == null || !file.exists()) && document.getStoredFilename() != null) {
+            if (document.getKnowledgeBaseId() != null) {
+                file = new File("storage/corpus/" + document.getKnowledgeBaseId(), document.getStoredFilename());
+            }
+            if (!file.exists()) {
+                file = new File("storage/corpus", document.getStoredFilename());
+            }
+        }
+
+        if ((file == null || !file.exists()) && document.getOriginalFilename() != null) {
+            file = new File("storage/corpus", document.getOriginalFilename());
+            if (!file.exists()) {
+                file = new File("datasets", document.getOriginalFilename());
+            }
+        }
+
+        if (file != null && file.exists() && file.isFile()) {
+            try {
+                log.info("Loaded {} bytes for document {} from disk: {}", file.length(), document.getId(), file.getAbsolutePath());
+                return Files.readAllBytes(file.toPath());
+            } catch (IOException e) {
+                log.error("Failed to read document file at path {}: {}", file.getAbsolutePath(), e.getMessage());
+            }
+        }
+
+        // Only for text documents fallback to name if file not on disk
+        String mime = document.getMimeType() != null ? document.getMimeType().toLowerCase() : "";
+        String ext = document.getFileExtension() != null ? document.getFileExtension().toLowerCase() : "";
+        if (isTextFormat(mime, ext) && document.getName() != null) {
+            log.info("Document {} is text format with no disk file; using name/inline content as text bytes", document.getId());
             return document.getName().getBytes(StandardCharsets.UTF_8);
         }
 
-        throw new PermanentProcessingException("FILE_NOT_FOUND", "Document file could not be read from storage path: " + pathStr);
+        throw new PermanentProcessingException("FILE_NOT_FOUND", "Document file could not be read from storage path: " + pathStr + " (file does not exist on disk)");
     }
 
     private boolean isTextFormat(String mime, String ext) {

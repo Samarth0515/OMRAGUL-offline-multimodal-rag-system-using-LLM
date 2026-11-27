@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: gateway-service
+  servlet:
+    multipart:
+      enabled: false
   jackson:
     property-naming-strategy: SNAKE_CASE
 
