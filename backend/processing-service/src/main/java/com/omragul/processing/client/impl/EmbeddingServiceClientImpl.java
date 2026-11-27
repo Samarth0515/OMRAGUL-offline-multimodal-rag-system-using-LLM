@@ -22,7 +22,7 @@ public class EmbeddingServiceClientImpl implements EmbeddingServiceClient {
     private final RestClient restClient;
 
     public EmbeddingServiceClientImpl(
-            @Value("${processing.embedding-service.url:http://localhost:8003}") String baseUrl,
+            @Value("${processing.embedding-service.url:http://localhost:8001}") String baseUrl,
             @Value("${processing.orchestration.connect-timeout-ms:5000}") int connectTimeoutMs,
             @Value("${processing.orchestration.read-timeout-ms:30000}") int readTimeoutMs
     ) {

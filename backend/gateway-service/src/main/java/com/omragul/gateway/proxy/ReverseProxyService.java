@@ -106,6 +106,7 @@ public class ReverseProxyService {
             requestBuilder.method(method, HttpRequest.BodyPublishers.noBody());
         } else {
             byte[] bodyBytes = request.getInputStream().readAllBytes();
+            log.info("Proxying {} {} to {} (body length: {} bytes)", method, request.getRequestURI(), fullUrl, bodyBytes.length);
             if (bodyBytes.length > 0) {
                 requestBuilder.method(method, HttpRequest.BodyPublishers.ofByteArray(bodyBytes));
             } else {

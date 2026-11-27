@@ -2,6 +2,17 @@ import { apiClient } from '../client';
 
 export const documentApi = {
   /**
+   * Upload file and register document in Knowledge Service
+   * @param {FormData} formData
+   */
+  async uploadDocument(formData) {
+    const response = await apiClient.post('/api/v1/documents/upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return response.data;
+  },
+
+  /**
    * Create document record in Knowledge Service
    * @param {Object} documentData DocumentRequest
    */
