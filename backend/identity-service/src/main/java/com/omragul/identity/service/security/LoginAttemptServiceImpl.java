@@ -47,7 +47,7 @@ public class LoginAttemptServiceImpl implements LoginAttemptService {
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void recordSuccessfulLogin(UUID userId) {
 
         User user = userRepository

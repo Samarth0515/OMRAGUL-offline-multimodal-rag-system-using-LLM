@@ -22,6 +22,11 @@ export class ErrorBoundary extends React.Component {
 
   handleLogout = () => {
     try {
+      localStorage.removeItem('omragul_access_token');
+      localStorage.removeItem('omragul_refresh_token');
+      localStorage.removeItem('omragul_user');
+      localStorage.removeItem('omragul_role');
+      localStorage.removeItem('omragul_selected_role');
       localStorage.removeItem('omnirag_access_token');
       localStorage.removeItem('omnirag_refresh_token');
       localStorage.removeItem('omnirag_user');

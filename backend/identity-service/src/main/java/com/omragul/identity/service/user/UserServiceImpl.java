@@ -132,10 +132,73 @@ public class UserServiceImpl implements UserService {
         userRoleRepository.save(userRoleMapping);
 
         // 7. Return response
-        return userMapper.toResponseDto(user);
+        return mapUserToResponse(user);
+    }
+
+    private UserResponseDto mapUserToResponse(User user) {
+        UserResponseDto dto = userMapper.toResponseDto(user);
+        if (dto != null) {
+            dto.setAccountLocked(Boolean.TRUE.equals(user.getAccountLocked()) || user.getStatus() == UserStatus.LOCKED);
+            dto.setLastLoginAt(user.getLastLoginAt());
+            dto.setLastLogoutAt(user.getLastLogoutAt());
+            dto.setCreatedAt(user.getCreatedAt());
+
+            var userRoles = userRoleRepository.findByUserUserId(user.getUserId());
+            var roleNames = userRoles.stream()
+                    .filter(ur -> ur.getRole() != null && ur.getRole().getRoleName() != null)
+                    .map(ur -> ur.getRole().getRoleName().name())
+                    .distinct()
+                    .toList();
+            dto.setRoles(roleNames);
+        }
+        return dto;
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public java.util.List<UserResponseDto> getAllUsers(String search, String role, String status) {
+        var allUsers = userRepository.findAll();
+        return allUsers.stream()
+                .filter(u -> !Boolean.TRUE.equals(u.getIsDeleted()))
+                .filter(u -> {
+                    if (search == null || search.isBlank()) return true;
+                    String s = search.trim().toLowerCase();
+                    boolean matchUsername = u.getUsername() != null && u.getUsername().toLowerCase().contains(s);
+                    boolean matchEmail = u.getEmail() != null && u.getEmail().toLowerCase().contains(s);
+                    boolean matchId = u.getUserId() != null && u.getUserId().toString().toLowerCase().contains(s);
+                    boolean matchName = u.getUserProfile() != null && (
+                            (u.getUserProfile().getFirstName() != null && u.getUserProfile().getFirstName().toLowerCase().contains(s)) ||
+                            (u.getUserProfile().getLastName() != null && u.getUserProfile().getLastName().toLowerCase().contains(s))
+                    );
+                    return matchUsername || matchEmail || matchId || matchName;
+                })
+                .filter(u -> {
+                    if (status == null || status.isBlank() || "ALL".equalsIgnoreCase(status)) return true;
+                    if ("LOCKED".equalsIgnoreCase(status)) {
+                        return Boolean.TRUE.equals(u.getAccountLocked()) || u.getStatus() == UserStatus.LOCKED;
+                    }
+                    if ("ACTIVE".equalsIgnoreCase(status)) {
+                        return !Boolean.TRUE.equals(u.getAccountLocked()) && u.getStatus() == UserStatus.ACTIVE;
+                    }
+                    return u.getStatus() != null && u.getStatus().name().equalsIgnoreCase(status);
+                })
+                .map(this::mapUserToResponse)
+                .filter(dto -> {
+                    if (role == null || role.isBlank() || "ALL".equalsIgnoreCase(role)) return true;
+                    String r = role.trim().toUpperCase().replace("ROLE_", "");
+                    return dto.getRoles() != null && dto.getRoles().stream().anyMatch(roleName -> roleName.equalsIgnoreCase(r));
+                })
+                .sorted((a, b) -> {
+                    if (a.getCreatedAt() != null && b.getCreatedAt() != null) {
+                        return b.getCreatedAt().compareTo(a.getCreatedAt());
+                    }
+                    return 0;
+                })
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public UserResponseDto getUserById(UUID userId) {
 
         User user = userRepository
@@ -146,10 +209,11 @@ public class UserServiceImpl implements UserService {
                         )
                 );
 
-        return userMapper.toResponseDto(user);
+        return mapUserToResponse(user);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public UserResponseDto getUserByUsername(String username) {
 
         User user = userRepository
@@ -160,10 +224,11 @@ public class UserServiceImpl implements UserService {
                         )
                 );
 
-        return userMapper.toResponseDto(user);
+        return mapUserToResponse(user);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public UserResponseDto getUserByEmail(String email) {
 
         User user = userRepository
@@ -174,7 +239,7 @@ public class UserServiceImpl implements UserService {
                         )
                 );
 
-        return userMapper.toResponseDto(user);
+        return mapUserToResponse(user);
     }
 
     @Override
@@ -221,7 +286,7 @@ public class UserServiceImpl implements UserService {
 
         User updatedUser = userRepository.save(user);
 
-        return userMapper.toResponseDto(updatedUser);
+        return mapUserToResponse(updatedUser);
     }
 
     @Override

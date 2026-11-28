@@ -6,33 +6,27 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 
-const DEMO_ACCOUNTS = [
+const ROLES = [
   {
     role: 'ADMIN',
-    username: 'samarth',
-    password: 'Password@123',
     icon: Shield,
     color: '#ea580c',
-    label: 'Admin Account',
-    desc: 'System governance, global analytics, user management',
+    label: 'Admin',
+    desc: 'System governance, approval management & user administration',
   },
   {
     role: 'CONTROLLER',
-    username: 'sumit',
-    password: 'Password@123',
     icon: Settings2,
     color: '#7c3aed',
-    label: 'Controller Account',
-    desc: 'Batch uploads, document corpus, processing pipelines',
+    label: 'Controller',
+    desc: 'Evidence upload, processing service & ingestion pipeline',
   },
   {
     role: 'USER',
-    username: 'testuser',
-    password: 'Password@123',
     icon: UserCircle,
     color: '#0891b2',
-    label: 'User Account',
-    desc: 'Conversational RAG, voice query, citations',
+    label: 'User',
+    desc: 'Conversational multimodal RAG assistant & chat history',
   },
 ];
 
@@ -42,6 +36,7 @@ export default function AuthPage({ initialView = 'login' }) {
   const location = useLocation();
 
   const [view, setView] = useState(initialView); // 'login' | 'signup' | 'forgot'
+  const [selectedRole, setSelectedRole] = useState(null); // 'ADMIN' | 'CONTROLLER' | 'USER'
   const [showPass, setShowPass] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successMessage, setSuccessMessage] = useState(null);
@@ -62,12 +57,8 @@ export default function AuthPage({ initialView = 'login' }) {
     if (authError) setAuthError(null);
   };
 
-  const applyDemoAccount = (acc) => {
-    setFields((p) => ({
-      ...p,
-      identifier: acc.username,
-      password: acc.password,
-    }));
+  const selectRole = (roleKey) => {
+    setSelectedRole(roleKey);
     if (authError) setAuthError(null);
   };
 
@@ -90,6 +81,10 @@ export default function AuthPage({ initialView = 'login' }) {
 
   const handleLoginSubmit = async (e) => {
     e?.preventDefault();
+    if (!selectedRole) {
+      setAuthError('Please select a role (Admin, Controller, or User) before signing in.');
+      return;
+    }
     if (!fields.identifier || !fields.password) {
       setAuthError('Please provide both username/email and password.');
       return;
@@ -102,9 +97,10 @@ export default function AuthPage({ initialView = 'login' }) {
       const result = await login({
         identifier: fields.identifier.trim(),
         password: fields.password,
+        selectedRole: selectedRole,
       });
 
-      const targetRole = result.role || 'user';
+      const targetRole = result.role || selectedRole.toLowerCase();
       const defaultRoutes = {
         admin: '/admin/dashboard',
         controller: '/controller/dashboard',
@@ -112,7 +108,7 @@ export default function AuthPage({ initialView = 'login' }) {
       };
       navigate(defaultRoutes[targetRole] || '/user/chat', { replace: true });
     } catch {
-      // Error is stored in context
+      // Error is set and handled in AuthContext
     } finally {
       setIsSubmitting(false);
     }
@@ -194,12 +190,12 @@ export default function AuthPage({ initialView = 'login' }) {
             <Brain size={28} color="#fff" />
           </div>
           <h1 style={{ fontWeight: 800, fontSize: 24, marginBottom: 6, color: '#f8fafc', letterSpacing: '-0.02em' }}>
-            {view === 'login' ? 'OMNIRAG Portal' :
+            {view === 'login' ? 'OMRAGUL Portal' :
              view === 'signup' ? 'Create an Account' : 'Reset Credentials'}
           </h1>
           <p style={{ color: '#94a3b8', fontSize: 13, lineHeight: 1.5 }}>
-            {view === 'login' ? 'Enterprise Offline Multimodal Retrieval-Augmented Generation' :
-             view === 'signup' ? 'Join OMNIRAG with fine-grained access control' : 'Enterprise identity recovery'}
+            {view === 'login' ? 'Omni-Modal Retrieval-Augmented Generation with Unified Lifecycle' :
+             view === 'signup' ? 'Join OMRAGUL with fine-grained access control' : 'Enterprise identity recovery'}
           </p>
         </div>
 
@@ -364,7 +360,7 @@ export default function AuthPage({ initialView = 'login' }) {
 
           /* VIEW: LOGIN */
           <form onSubmit={handleLoginSubmit}>
-            {/* Quick-fill Development Accounts */}
+            {/* Role Selection Flow */}
             <div style={{ marginBottom: 20 }}>
               <div style={{
                 display: 'flex',
@@ -373,53 +369,55 @@ export default function AuthPage({ initialView = 'login' }) {
                 marginBottom: 8,
               }}>
                 <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  Quick Fill Dev Accounts
+                  Select Authority Role
                 </span>
-                <span style={{ fontSize: 10, color: '#64748b' }}>
-                  Backend RBAC Enforced
+                <span style={{ fontSize: 10, color: '#a78bfa', fontWeight: 600 }}>
+                  Backend RBAC Validated
                 </span>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
-                {DEMO_ACCOUNTS.map((acc) => {
-                  const Icon = acc.icon;
-                  const isSelected = fields.identifier === acc.username;
+                {ROLES.map((r) => {
+                  const Icon = r.icon;
+                  const isSelected = selectedRole === r.role;
                   return (
                     <button
-                      key={acc.role}
+                      key={r.role}
                       type="button"
-                      onClick={() => applyDemoAccount(acc)}
-                      title={`${acc.label}: ${acc.desc}`}
+                      onClick={() => selectRole(r.role)}
+                      title={`${r.label}: ${r.desc}`}
                       style={{
-                        padding: '10px 8px',
+                        padding: '12px 8px',
                         borderRadius: 10,
                         border: isSelected
-                          ? `1px solid ${acc.color}`
+                          ? `2px solid ${r.color}`
                           : '1px solid rgba(255, 255, 255, 0.08)',
                         background: isSelected
-                          ? 'rgba(124, 58, 237, 0.15)'
+                          ? 'rgba(124, 58, 237, 0.2)'
                           : 'rgba(255, 255, 255, 0.02)',
+                        boxShadow: isSelected ? `0 0 16px ${r.color}44` : 'none',
                         display: 'flex',
                         flexDirection: 'column',
                         alignItems: 'center',
                         gap: 6,
                         cursor: 'pointer',
-                        transition: 'all 0.15s',
+                        transition: 'all 0.2s ease',
                       }}
                     >
                       <div style={{
-                        width: 28,
-                        height: 28,
-                        borderRadius: 7,
-                        background: `${acc.color}22`,
+                        width: 32,
+                        height: 32,
+                        borderRadius: 8,
+                        background: isSelected ? `${r.color}33` : 'rgba(255, 255, 255, 0.05)',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
+                        border: isSelected ? `1px solid ${r.color}66` : 'none',
                       }}>
-                        <Icon size={14} color={acc.color} />
+                        <Icon size={16} color={isSelected ? r.color : '#94a3b8'} />
                       </div>
-                      <span style={{ fontSize: 11, fontWeight: 700, color: isSelected ? '#f1f5f9' : '#cbd5e1' }}>
-                        {acc.role}
+                      <span style={{ fontSize: 12, fontWeight: 700, color: isSelected ? '#f8fafc' : '#94a3b8' }}>
+                        {r.label}
                       </span>
                     </button>
                   );
@@ -427,59 +425,99 @@ export default function AuthPage({ initialView = 'login' }) {
               </div>
             </div>
 
-            <div style={{ marginBottom: 14 }}>
-              <Input
-                label="Username or Email"
-                value={fields.identifier}
-                onChange={setField('identifier')}
-                placeholder="samarth or samarth@example.com"
-                required
-              />
-            </div>
+            {/* Display Credentials Fields only after selecting a role (or display prompt) */}
+            {selectedRole ? (
+              <div>
+                <div style={{
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  background: 'rgba(255, 255, 255, 0.03)',
+                  border: '1px solid rgba(255, 255, 255, 0.06)',
+                  marginBottom: 14,
+                  fontSize: 12,
+                  color: '#cbd5e1',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                }}>
+                  <span style={{
+                    display: 'inline-block',
+                    width: 8,
+                    height: 8,
+                    borderRadius: '50%',
+                    background: ROLES.find((r) => r.role === selectedRole)?.color || '#8b5cf6',
+                  }} />
+                  Authenticating as authority: <strong style={{ color: '#f8fafc' }}>{selectedRole}</strong>
+                </div>
 
-            <div style={{ position: 'relative', marginBottom: 8 }}>
-              <Input
-                label="Password"
-                type={showPass ? 'text' : 'password'}
-                value={fields.password}
-                onChange={setField('password')}
-                placeholder="••••••••"
-                required
-              />
-              <button
-                type="button"
-                onClick={() => setShowPass((p) => !p)}
-                style={eyeBtn}
-              >
-                {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
-              </button>
-            </div>
+                <div style={{ marginBottom: 14 }}>
+                  <Input
+                    label="Username or Email"
+                    value={fields.identifier}
+                    onChange={setField('identifier')}
+                    placeholder="Enter your registered username or email"
+                    required
+                  />
+                </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 20 }}>
-              <button
-                type="button"
-                onClick={() => { setView('forgot'); setAuthError(null); }}
-                style={{ ...linkBtn, fontSize: 12, color: '#a78bfa' }}
-              >
-                Forgot password?
-              </button>
-            </div>
+                <div style={{ position: 'relative', marginBottom: 8 }}>
+                  <Input
+                    label="Password"
+                    type={showPass ? 'text' : 'password'}
+                    value={fields.password}
+                    onChange={setField('password')}
+                    placeholder="••••••••"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPass((p) => !p)}
+                    style={eyeBtn}
+                  >
+                    {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
 
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              style={{ ...submitBtn, opacity: isSubmitting ? 0.7 : 1 }}
-            >
-              {isSubmitting ? (
-                <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                  <Loader2 size={16} className="spin" /> Authenticating...
-                </span>
-              ) : (
-                <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                  Sign In to OMNIRAG <ArrowRight size={15} />
-                </span>
-              )}
-            </button>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 20 }}>
+                  <button
+                    type="button"
+                    onClick={() => { setView('forgot'); setAuthError(null); }}
+                    style={{ ...linkBtn, fontSize: 12, color: '#a78bfa' }}
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  style={{ ...submitBtn, opacity: isSubmitting ? 0.7 : 1 }}
+                >
+                  {isSubmitting ? (
+                    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                      <Loader2 size={16} className="spin" /> Verifying {selectedRole} Authorization...
+                    </span>
+                  ) : (
+                    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                      Sign In as {selectedRole} <ArrowRight size={15} />
+                    </span>
+                  )}
+                </button>
+              </div>
+            ) : (
+              <div style={{
+                padding: '24px 16px',
+                textAlign: 'center',
+                borderRadius: 12,
+                border: '1px dashed rgba(255, 255, 255, 0.12)',
+                background: 'rgba(255, 255, 255, 0.02)',
+                marginBottom: 20,
+              }}>
+                <p style={{ margin: 0, fontSize: 13, color: '#94a3b8' }}>
+                  Please select an authority above (<strong>Admin</strong>, <strong>Controller</strong>, or <strong>User</strong>) to reveal credential fields.
+                </p>
+              </div>
+            )}
 
             <p style={{ textAlign: 'center', color: '#64748b', fontSize: 13, marginTop: 22 }}>
               Don't have an account?{' '}

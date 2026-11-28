@@ -1,93 +1,149 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   FileText, FlaskConical, ClipboardCheck, RefreshCw, AlertCircle,
-  Activity, ArrowUpRight
+  Activity, ArrowUpRight, CheckCircle2, Clock, XCircle, AlertTriangle
 } from 'lucide-react';
 import { processingApi } from '../../api/services/processingApi';
 import { analyticsApi } from '../../api/services/analyticsApi';
+import { documentApi } from '../../api/services/documentApi';
 import { extractErrorMessage } from '../../api/client';
+import { useAuth } from '../../contexts/AuthContext';
 
 export default function ControllerDashboard() {
   const navigate = useNavigate();
-  const [jobs, setJobs] = useState([]);
+  const { user } = useAuth();
+  const [pipelineItems, setPipelineItems] = useState([]);
   const [dashboardData, setDashboardData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [lastSynced, setLastSynced] = useState(new Date());
 
-  const handleRefresh = async () => {
-    setLoading(true);
+  const fetchTelemetry = useCallback(async (isManual = false) => {
+    if (isManual) setLoading(true);
     setError(null);
     try {
-      const [jobsRes, dashRes] = await Promise.allSettled([
-        processingApi.getJobs(null, 0, 10),
+      const [jobsRes, docsRes, dashRes] = await Promise.allSettled([
+        processingApi.getJobs(null, 0, 50),
+        documentApi.getAllDocuments({}),
         analyticsApi.getDashboard(),
       ]);
 
-      let errList = [];
+      let jobsList = [];
+      let docsList = [];
 
       if (jobsRes.status === 'fulfilled') {
         const data = jobsRes.value;
-        if (data?.content) setJobs(data.content);
-        else if (Array.isArray(data)) setJobs(data);
-      } else {
-        errList.push(`Jobs: ${extractErrorMessage(jobsRes.reason)}`);
+        if (data?.content) jobsList = data.content;
+        else if (Array.isArray(data)) jobsList = data;
+      }
+
+      if (docsRes.status === 'fulfilled') {
+        const dData = docsRes.value;
+        if (Array.isArray(dData)) docsList = dData;
+      } else if (docsRes.status === 'rejected') {
+        console.error('Failed to load documents:', docsRes.reason);
+        setError(`Failed to retrieve document inventory: ${extractErrorMessage(docsRes.reason)}`);
       }
 
       if (dashRes.status === 'fulfilled') {
         setDashboardData(dashRes.value);
-      } else {
-        errList.push(`Analytics: ${extractErrorMessage(dashRes.reason)}`);
       }
 
-      if (errList.length > 0) {
-        setError(errList.join(' · '));
-      }
+      // Index newest job for each document
+      const jobMap = new Map();
+      const sortedJobs = [...jobsList].sort((a, b) => {
+        const da = new Date(b.createdAt || b.created_at || 0);
+        const db = new Date(a.createdAt || a.created_at || 0);
+        return da - db;
+      });
+      sortedJobs.forEach((j) => {
+        const docId = String(j.document_id || j.documentId || '');
+        if (docId && !jobMap.has(docId)) {
+          jobMap.set(docId, j);
+        }
+      });
+
+      // Sole source of truth for documents is persisted records in Knowledge Service
+      const merged = docsList.map((doc) => {
+        const docId = String(doc.id);
+        const matchedJob = jobMap.get(docId);
+
+        let finalStatus = 'UPLOADED';
+        const docApproval = (doc.approvalStatus || doc.approval_status || '').toUpperCase();
+        const docProc = (doc.processingStatus || doc.processing_status || '').toUpperCase();
+        const jobStatus = (matchedJob?.status || '').toUpperCase();
+
+        if (docApproval === 'APPROVED') {
+          finalStatus = 'APPROVED';
+        } else if (docApproval === 'REJECTED') {
+          finalStatus = 'REJECTED';
+        } else if (jobStatus === 'FAILED' || docProc === 'FAILED') {
+          finalStatus = 'FAILED';
+        } else if (
+          ['QUEUED', 'VALIDATING', 'EXTRACTING', 'CHUNKING', 'EMBEDDING_INDEXING'].includes(jobStatus) ||
+          ['QUEUED', 'PROCESSING', 'EXTRACTING', 'CHUNKING'].includes(docProc)
+        ) {
+          finalStatus = 'PROCESSING';
+        } else if (docApproval === 'PENDING_APPROVAL' || jobStatus === 'COMPLETED' || docProc === 'PENDING_APPROVAL') {
+          finalStatus = 'PENDING_APPROVAL';
+        } else {
+          finalStatus = 'UPLOADED';
+        }
+
+        return {
+          documentId: docId,
+          documentName: doc.name || doc.originalFilename || 'Untitled Evidence',
+          documentType: doc.documentType || (doc.mimeType?.startsWith('image/') ? 'IMAGE' : doc.mimeType?.startsWith('audio/') ? 'AUDIO' : doc.mimeType?.startsWith('video/') ? 'VIDEO' : 'TEXT'),
+          uploadDateTime: doc.createdAt || matchedJob?.createdAt || new Date().toISOString(),
+          retries: matchedJob?.attemptCount ?? doc.retryCount ?? 0,
+          status: finalStatus,
+        };
+      });
+
+      setPipelineItems(merged);
+      setLastSynced(new Date());
+    } catch (err) {
+      console.error('Error syncing telemetry:', err);
+      setError(extractErrorMessage(err));
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    let ignore = false;
-    Promise.allSettled([
-      processingApi.getJobs(null, 0, 10),
-      analyticsApi.getDashboard(),
-    ]).then(([jobsRes, dashRes]) => {
-      if (ignore) return;
-      let errList = [];
-      if (jobsRes.status === 'fulfilled') {
-        const data = jobsRes.value;
-        if (data?.content) setJobs(data.content);
-        else if (Array.isArray(data)) setJobs(data);
-      } else {
-        errList.push(`Jobs: ${extractErrorMessage(jobsRes.reason)}`);
-      }
-      if (dashRes.status === 'fulfilled') {
-        setDashboardData(dashRes.value);
-      } else {
-        errList.push(`Analytics: ${extractErrorMessage(dashRes.reason)}`);
-      }
-      if (errList.length > 0) {
-        setError(errList.join(' · '));
-      }
-    }).finally(() => {
-      if (!ignore) setLoading(false);
-    });
-
-    return () => {
-      ignore = true;
-    };
   }, []);
 
-  const docs = dashboardData?.documents;
-  const queries = dashboardData?.queries;
+  useEffect(() => {
+    fetchTelemetry(true);
+    // Real-time synchronization interval (every 8 seconds)
+    const interval = setInterval(() => {
+      fetchTelemetry(false);
+    }, 8000);
+    return () => clearInterval(interval);
+  }, [fetchTelemetry]);
 
-  // Pipeline job metrics
-  const queuedCount = jobs.filter((j) => j.status === 'QUEUED').length;
-  const processingCount = jobs.filter((j) => j.status === 'PROCESSING').length;
-  const completedCount = jobs.filter((j) => j.status === 'COMPLETED').length;
-  const failedCount = jobs.filter((j) => j.status === 'FAILED').length;
+  // Derived KPI metrics
+  const totalUploaded = pipelineItems.length;
+  const pendingApprovals = pipelineItems.filter((p) => p.status === 'PENDING_APPROVAL').length;
+  const approvedDocs = pipelineItems.filter((p) => p.status === 'APPROVED').length;
+  const processingCount = pipelineItems.filter((p) => p.status === 'PROCESSING').length;
+  const failedCount = pipelineItems.filter((p) => p.status === 'FAILED').length;
+
+  const getStatusBadge = (status) => {
+    switch (status) {
+      case 'APPROVED':
+        return { label: 'APPROVED', bg: 'rgba(16, 185, 129, 0.15)', color: '#10b981', icon: CheckCircle2 };
+      case 'PENDING_APPROVAL':
+        return { label: 'PENDING_APPROVAL', bg: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b', icon: Clock };
+      case 'PROCESSING':
+        return { label: 'PROCESSING', bg: 'rgba(99, 102, 241, 0.15)', color: '#a5b4fc', icon: Activity };
+      case 'FAILED':
+        return { label: 'FAILED', bg: 'rgba(239, 68, 68, 0.15)', color: '#ef4444', icon: XCircle };
+      case 'REJECTED':
+        return { label: 'REJECTED', bg: 'rgba(239, 68, 68, 0.2)', color: '#f87171', icon: XCircle };
+      case 'UPLOADED':
+      default:
+        return { label: 'UPLOADED', bg: 'rgba(148, 163, 184, 0.15)', color: '#94a3b8', icon: Clock };
+    }
+  };
 
   return (
     <div style={wrap}>
@@ -98,18 +154,23 @@ export default function ControllerDashboard() {
             Controller Operations Console
           </h2>
           <p style={{ color: '#64748b', fontSize: 13, marginTop: 4 }}>
-            Monitor ingestion pipeline jobs, vector store indexing, and model throughput
+            Monitor ingestion pipeline jobs, vector store indexing, and processing telemetry
           </p>
         </div>
 
-        <button
-          onClick={handleRefresh}
-          style={refreshBtn}
-          disabled={loading}
-        >
-          <RefreshCw size={13} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} />
-          <span>{loading ? 'Syncing...' : 'Sync Pipeline Telemetry'}</span>
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ fontSize: 11, color: '#64748b' }}>
+            Auto-synced: {lastSynced.toLocaleTimeString()}
+          </span>
+          <button
+            onClick={() => fetchTelemetry(true)}
+            style={refreshBtn}
+            disabled={loading}
+          >
+            <RefreshCw size={13} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} />
+            <span>{loading ? 'Syncing...' : 'Sync Telemetry'}</span>
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -122,157 +183,190 @@ export default function ControllerDashboard() {
       {/* KPI Cards */}
       <div style={grid4}>
         <StatCard
-          label="Documents Ingested"
-          value={docs ? docs.total.toString() : '0'}
-          change={docs ? `${docs.processed} processed · ${docs.pending || 0} pending` : 'Awaiting data'}
+          label="Total Uploaded Documents"
+          value={totalUploaded.toString()}
+          change={`${approvedDocs} approved · ${pendingApprovals} pending approval`}
           icon={FileText}
           color="#6366f1"
-          onClick={() => navigate('/controller/upload')}
+          onClick={() => navigate('/controller/evidence')}
         />
         <StatCard
-          label="Active Ingestion Queue"
-          value={(queuedCount + processingCount).toString()}
-          change={`${processingCount} running · ${queuedCount} queued`}
-          icon={Activity}
+          label="Pending Admin Approvals"
+          value={pendingApprovals.toString()}
+          change="Awaiting Administrator stage-2 verification"
+          icon={Clock}
           color="#f59e0b"
-          onClick={() => navigate('/controller/upload')}
+          onClick={() => navigate('/controller/evidence')}
         />
         <StatCard
-          label="RAG Queries Executed"
-          value={queries ? queries.total.toString() : '0'}
-          change={queries?.avgDurationMs ? `Avg Latency: ${Math.round(queries.avgDurationMs)} ms` : 'Sub-50ms HNSW'}
-          icon={FlaskConical}
+          label="Active Ingestion Processing"
+          value={processingCount.toString()}
+          change={`${processingCount} pipelines executing extraction`}
+          icon={Activity}
           color="#06b6d4"
-          onClick={() => navigate('/controller/testing')}
+          onClick={() => navigate('/controller/evidence')}
         />
         <StatCard
-          label="Pipeline Success Rate"
-          value={
-            jobs.length > 0
-              ? `${Math.round((completedCount / jobs.length) * 100)}%`
-              : '100%'
-          }
-          change={`${completedCount} completed · ${failedCount} failed`}
-          icon={ClipboardCheck}
-          color="#10b981"
-          onClick={() => navigate('/controller/approval')}
+          label="Failed Ingestions"
+          value={failedCount.toString()}
+          change={`${failedCount} jobs requiring retry`}
+          icon={AlertTriangle}
+          color="#ef4444"
+          onClick={() => navigate('/controller/evidence')}
         />
       </div>
 
-      {/* Main Grid: Live Processing Pipeline & Model Status */}
-      <div style={grid2}>
-        {/* Pipeline Jobs Stream */}
-        <div style={card}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-            <div>
-              <span style={{ fontWeight: 700, fontSize: 14, color: '#f1f5f9' }}>
-                Active Orchestrator Job Stream
-              </span>
-              <p style={{ fontSize: 12, color: '#64748b', margin: '2px 0 0' }}>
-                Latest jobs submitted to Processing Service
-              </p>
-            </div>
-            <button
-              onClick={() => navigate('/controller/upload')}
-              style={textBtn}
-            >
-              Upload Queue <ArrowUpRight size={13} />
-            </button>
+      {/* Processing Service Ingestion Pipeline Table */}
+      <div style={card}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+          <div>
+            <h3 style={{ fontWeight: 700, fontSize: 16, color: '#f1f5f9', margin: 0 }}>
+              Processing Service Ingestion Pipeline
+            </h3>
+            <p style={{ fontSize: 12, color: '#64748b', margin: '4px 0 0' }}>
+              Real-time pipeline documents, extraction modalities, retry attempts, and approval lifecycles
+            </p>
           </div>
-
-          {jobs.length === 0 ? (
-            <div style={{ padding: '36px 0', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
-              No active or past processing jobs found. Stage a file in Batch Ingestion to launch a pipeline.
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {jobs.slice(0, 5).map((j, idx) => {
-                const jobId = j.id ? String(j.id) : '';
-                const docId = (j.document_id || j.documentId) ? String(j.document_id || j.documentId) : '';
-                const status = j.status || 'QUEUED';
-                const stage = j.stage || 'EXTRACTION';
-                const createdAt = j.created_at || j.createdAt;
-
-                return (
-                  <div key={j.id || `ctl_job_${idx}`} style={jobRow}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <span style={{
-                        width: 8, height: 8, borderRadius: '50%',
-                        background: status === 'COMPLETED' ? '#10b981' : status === 'FAILED' ? '#ef4444' : '#6366f1',
-                      }} />
-                      <div>
-                        <div style={{ fontSize: 13, fontWeight: 600, color: '#f1f5f9' }}>
-                          Job <code style={{ color: '#c084fc' }}>{jobId ? jobId.slice(0, 8) : 'N/A'}</code>
-                        </div>
-                        <div style={{ fontSize: 11, color: '#64748b' }}>
-                          Doc: <code style={{ color: '#94a3b8' }}>{docId ? docId.slice(0, 8) : 'N/A'}</code> · Stage: <strong>{stage}</strong>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                      <span style={{ fontSize: 11, color: '#64748b' }}>
-                        {createdAt ? new Date(createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent'}
-                      </span>
-                      <span style={{
-                        fontSize: 10, padding: '2px 8px', borderRadius: 99, fontWeight: 700,
-                        background: status === 'COMPLETED' ? 'rgba(16,185,129,0.15)' : status === 'FAILED' ? 'rgba(239,68,68,0.15)' : 'rgba(99,102,241,0.15)',
-                        color: status === 'COMPLETED' ? '#10b981' : status === 'FAILED' ? '#ef4444' : '#a5b4fc',
-                      }}>
-                        {status}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          <button
+            onClick={() => navigate('/controller/evidence')}
+            style={textBtn}
+          >
+            Evidence Corpus <ArrowUpRight size={13} />
+          </button>
         </div>
 
-        {/* Deployed Service Telemetry */}
-        <div style={card}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-            <div>
-              <span style={{ fontWeight: 700, fontSize: 14, color: '#f1f5f9' }}>
-                AI &amp; Microservice Topology
-              </span>
-              <p style={{ fontSize: 12, color: '#64748b', margin: '2px 0 0' }}>
-                Connected system microservices &amp; local inference engines
-              </p>
-            </div>
-            <button
-              onClick={() => navigate('/controller/models')}
-              style={textBtn}
-            >
-              Model Details <ArrowUpRight size={13} />
-            </button>
+        {pipelineItems.length === 0 ? (
+          <div style={{ padding: '36px 0', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+            No document pipeline records found. Upload evidence files to launch the ingestion pipeline.
           </div>
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
+              <thead>
+                <tr style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.08)', color: '#94a3b8', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  <th style={{ padding: '12px 14px' }}>Document Name</th>
+                  <th style={{ padding: '12px 14px' }}>Document ID</th>
+                  <th style={{ padding: '12px 14px' }}>Document Type</th>
+                  <th style={{ padding: '12px 14px' }}>Upload Date &amp; Time</th>
+                  <th style={{ padding: '12px 14px', textAlign: 'center' }}>Retries</th>
+                  <th style={{ padding: '12px 14px', textAlign: 'right' }}>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pipelineItems.map((item) => {
+                  const badge = getStatusBadge(item.status);
+                  const Icon = badge.icon;
+                  const formattedDate = item.uploadDateTime
+                    ? new Date(item.uploadDateTime).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })
+                    : 'N/A';
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {[
-              { name: 'Ollama LLM (qwen2.5:0.5b)', role: 'Grounded Generative Chat', port: 11434, status: 'ONLINE', latency: '< 15 ms' },
-              { name: 'Embedding Service (bge-m3)', role: '1024-dim Dense Embeddings', port: 8001, status: 'ONLINE', latency: '< 10 ms' },
-              { name: 'FAISS Vector Index (RAG)', role: 'HNSW Semantic Retrieval', port: 8002, status: 'ONLINE', latency: '< 5 ms' },
-              { name: 'Multimodal Engine (Whisper/OCR)', role: 'Audio Transcription & OCR', port: 8003, status: 'ONLINE', latency: '< 25 ms' },
-              { name: 'Processing Job Orchestrator', role: 'Pipeline Scheduling & Retries', port: 8083, status: 'ONLINE', latency: '< 12 ms' },
-            ].map((srv) => (
-              <div key={srv.name} style={jobRow}>
-                <div>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: '#f1f5f9' }}>{srv.name}</div>
-                  <div style={{ fontSize: 11, color: '#64748b' }}>{srv.role} · Port {srv.port}</div>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span style={{ fontSize: 11, color: '#64748b' }}>{srv.latency}</span>
-                  <span style={{
-                    fontSize: 10, padding: '2px 8px', borderRadius: 99, fontWeight: 700,
-                    background: 'rgba(16,185,129,0.15)', color: '#10b981',
-                  }}>
-                    {srv.status}
-                  </span>
-                </div>
-              </div>
-            ))}
+                  return (
+                    <tr
+                      key={item.documentId}
+                      style={{
+                        borderBottom: '1px solid rgba(255, 255, 255, 0.04)',
+                        transition: 'background 0.15s ease',
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(255, 255, 255, 0.02)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                    >
+                      <td style={{ padding: '12px 14px', fontWeight: 600, color: '#f8fafc', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.documentName}
+                      </td>
+                      <td style={{ padding: '12px 14px' }}>
+                        <code style={{ fontSize: 11, color: '#a78bfa', background: 'rgba(167, 139, 250, 0.1)', padding: '2px 6px', borderRadius: 4 }}>
+                          {item.documentId.length > 16 ? `${item.documentId.slice(0, 16)}...` : item.documentId}
+                        </code>
+                      </td>
+                      <td style={{ padding: '12px 14px' }}>
+                        <span style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          padding: '2px 8px',
+                          borderRadius: 6,
+                          background: item.documentType === 'IMAGE' ? 'rgba(56, 189, 248, 0.15)' :
+                                      item.documentType === 'AUDIO' ? 'rgba(168, 85, 247, 0.15)' :
+                                      item.documentType === 'VIDEO' ? 'rgba(236, 72, 153, 0.15)' : 'rgba(148, 163, 184, 0.15)',
+                          color: item.documentType === 'IMAGE' ? '#38bdf8' :
+                                 item.documentType === 'AUDIO' ? '#a855f7' :
+                                 item.documentType === 'VIDEO' ? '#ec4899' : '#cbd5e1',
+                        }}>
+                          {item.documentType}
+                        </span>
+                      </td>
+                      <td style={{ padding: '12px 14px', color: '#94a3b8', fontSize: 12 }}>
+                        {formattedDate}
+                      </td>
+                      <td style={{ padding: '12px 14px', textAlign: 'center', color: '#cbd5e1', fontWeight: 600 }}>
+                        {item.retries}
+                      </td>
+                      <td style={{ padding: '12px 14px', textAlign: 'right' }}>
+                        <span style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          padding: '3px 9px',
+                          borderRadius: 99,
+                          background: badge.bg,
+                          color: badge.color,
+                        }}>
+                          <Icon size={12} /> {badge.label}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
+        )}
+      </div>
+
+      {/* Microservice & Engine Topology */}
+      <div style={card}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+          <div>
+            <span style={{ fontWeight: 700, fontSize: 14, color: '#f1f5f9' }}>
+              AI &amp; Microservice Topology
+            </span>
+            <p style={{ fontSize: 12, color: '#64748b', margin: '2px 0 0' }}>
+              Connected system microservices &amp; local inference engines
+            </p>
+          </div>
+          <button
+            onClick={() => navigate('/controller/models')}
+            style={textBtn}
+          >
+            Model Details <ArrowUpRight size={13} />
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {[
+            { name: 'Ollama LLM (qwen2.5:0.5b)', role: 'Grounded Generative Chat', port: 11434, status: 'ONLINE', latency: '< 15 ms' },
+            { name: 'Embedding Service (bge-m3)', role: '1024-dim Dense Embeddings', port: 8001, status: 'ONLINE', latency: '< 10 ms' },
+            { name: 'FAISS Vector Index (RAG)', role: 'HNSW Semantic Retrieval', port: 8002, status: 'ONLINE', latency: '< 5 ms' },
+            { name: 'Multimodal Engine (Whisper/OCR)', role: 'Audio Transcription & OCR', port: 8003, status: 'ONLINE', latency: '< 25 ms' },
+            { name: 'Processing Job Orchestrator', role: 'Pipeline Scheduling & Retries', port: 8083, status: 'ONLINE', latency: '< 12 ms' },
+          ].map((srv) => (
+            <div key={srv.name} style={jobRow}>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: '#f1f5f9' }}>{srv.name}</div>
+                <div style={{ fontSize: 11, color: '#64748b' }}>{srv.role} · Port {srv.port}</div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontSize: 11, color: '#64748b' }}>{srv.latency}</span>
+                <span style={{
+                  fontSize: 10, padding: '2px 8px', borderRadius: 99, fontWeight: 700,
+                  background: 'rgba(16,185,129,0.15)', color: '#10b981',
+                }}>
+                  {srv.status}
+                </span>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
     </div>
@@ -319,7 +413,6 @@ function StatCard({ label, value, change, icon: Icon, color, onClick }) {
 
 const wrap = { padding: '24px 28px', maxWidth: 1240, display: 'flex', flexDirection: 'column', gap: 20 };
 const grid4 = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 14 };
-const grid2 = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 16 };
 const card = { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 16, padding: '20px' };
 const refreshBtn = { display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#a5b4fc', fontSize: 12, fontWeight: 600, cursor: 'pointer' };
 const textBtn = { display: 'flex', alignItems: 'center', gap: 4, background: 'none', border: 'none', color: '#c084fc', fontSize: 12, fontWeight: 600, cursor: 'pointer' };

@@ -2,6 +2,15 @@ import { apiClient } from '../client';
 
 export const userApi = {
   /**
+   * Get all users (Admin only)
+   * @param {Object} params { search, role, status }
+   */
+  async getUsers(params = {}) {
+    const response = await apiClient.get('/api/v1/users', { params });
+    return response.data;
+  },
+
+  /**
    * Create user by admin
    * @param {Object} data { username, email, password, roleIds }
    */

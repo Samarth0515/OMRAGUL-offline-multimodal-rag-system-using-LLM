@@ -8,8 +8,8 @@ spring:
   datasource:
     url: jdbc:h2:mem:processing_db;DB_CLOSE_DELAY=-1;MODE=PostgreSQL
     driver-class-name: org.h2.Driver
-    username: ${PROCESSING_DB_USERNAME}
-    password: ${PROCESSING_DB_PASSWORD}
+    username: ${PROCESSING_DB_USERNAME:sa}
+    password: ${PROCESSING_DB_PASSWORD:}
 
   jpa:
     hibernate:

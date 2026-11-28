@@ -7,8 +7,8 @@ const SECTIONS = [
     icon: Layers,
     items: [
       {
-        q: 'How is the OMNIRAG microservices topology structured?',
-        a: 'OMNIRAG is organized as an enterprise microservice cluster. Incoming browser traffic enters through the API Gateway (port 8080), which validates RS256 JWT access tokens and proxies authenticated requests to downstream services: Identity (8081), Knowledge Base (8082), Processing Orchestrator (8083), Analytics (8084), and Notification (8085). AI inference is handled by dedicated Python FastAPI services: Embedding (8001), RAG Vector Store (8002), Multimodal Engine (8003), and Agent Reasoning (8004).',
+        q: 'How is the OMRAGUL microservices topology structured?',
+        a: 'OMRAGUL is organized as an enterprise microservice cluster. Incoming browser traffic enters through the API Gateway (port 8080), which validates RS256 JWT access tokens and proxies authenticated requests to downstream services: Identity (8081), Knowledge Base (8082), Processing Orchestrator (8083), Analytics (8084), and Notification (8085). AI inference is handled by dedicated Python FastAPI services: Embedding (8001), RAG Vector Store (8002), Multimodal Engine (8003), and Agent Reasoning (8004).',
       },
       {
         q: 'What multimodal formats are supported for ingestion?',
@@ -20,7 +20,7 @@ const SECTIONS = [
       },
       {
         q: 'Which local LLM engine powers generative answers?',
-        a: 'OMNIRAG runs completely offline using a local Ollama instance hosting the Qwen 2.5 0.5B model. Grounded context chunks retrieved from the FAISS vector index are injected into prompt templates to synthesize cited, hallucination-resistant responses.',
+        a: 'OMRAGUL runs completely offline using a local Ollama instance hosting the Qwen 2.5 0.5B model. Grounded context chunks retrieved from the FAISS vector index are injected into prompt templates to synthesize cited, hallucination-resistant responses.',
       },
     ],
   },

@@ -22,5 +22,15 @@ public class UserResponseDto {
 
     private Boolean emailVerified;
 
+    private Boolean accountLocked;
+
+    private java.util.List<String> roles;
+
+    private java.time.Instant lastLoginAt;
+
+    private java.time.Instant lastLogoutAt;
+
+    private java.time.Instant createdAt;
+
     private UserProfileResponseDto profile;
 }

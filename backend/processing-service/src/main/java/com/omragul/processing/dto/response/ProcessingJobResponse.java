@@ -27,6 +27,15 @@ public class ProcessingJobResponse {
     @Schema(description = "Document UUID")
     private UUID documentId;
 
+    @Schema(description = "Document Name")
+    private String documentName;
+
+    @Schema(description = "Document Type (TEXT, AUDIO, IMAGE, VIDEO)")
+    private String documentType;
+
+    @Schema(description = "Document Approval Status")
+    private String approvalStatus;
+
     @Schema(description = "Knowledge Base UUID")
     private UUID knowledgeBaseId;
 

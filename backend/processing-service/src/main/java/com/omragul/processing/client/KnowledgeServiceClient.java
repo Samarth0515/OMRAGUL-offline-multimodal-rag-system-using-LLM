@@ -10,4 +10,6 @@ public interface KnowledgeServiceClient {
     Optional<DocumentDto> getDocument(UUID documentId);
 
     void updateDocumentProcessingStatus(UUID documentId, String status);
+
+    void saveTemporaryChunks(UUID documentId, java.util.List<String> chunks);
 }

@@ -17,6 +17,25 @@ import java.time.Instant;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    @ExceptionHandler(NotAuthorizedException.class)
+    public ResponseEntity<ErrorResponseDto> handleNotAuthorized(
+            NotAuthorizedException exception,
+            HttpServletRequest request
+    ) {
+        log.warn("Not authorized at {}: {}", request.getRequestURI(), exception.getMessage());
+        ErrorResponseDto response = ErrorResponseDto.builder()
+                .timestamp(Instant.now())
+                .status(HttpStatus.FORBIDDEN.value())
+                .error("NOT_AUTHORIZED")
+                .message(exception.getMessage())
+                .path(request.getRequestURI())
+                .build();
+
+        return ResponseEntity
+                .status(HttpStatus.FORBIDDEN)
+                .body(response);
+    }
+
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<ErrorResponseDto> handleResourceNotFound(
             ResourceNotFoundException exception,

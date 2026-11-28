@@ -1,34 +1,49 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   Bot, User, Send, Mic, Square, Paperclip, X, Copy, Check,
-  AlertCircle, RefreshCw, Sparkles, FileText
+  AlertCircle, RefreshCw, Sparkles, FileText, Loader2
 } from 'lucide-react';
 import { ragApi } from '../../api/services/ragApi';
 import { multimodalApi } from '../../api/services/multimodalApi';
 import { documentApi } from '../../api/services/documentApi';
+import { conversationApi } from '../../api/services/conversationApi';
+import { useAuth } from '../../contexts/AuthContext';
 
-const STORAGE_KEY = 'omnirag_active_chat_session';
+const WELCOME_MESSAGE = {
+  id: 'welcome',
+  role: 'assistant',
+  content: 'Hello! I am OMRAGUL, your offline multimodal intelligence assistant. Ask questions across your indexed knowledge corpus, or upload documents, images, and audio clips for retrieval.',
+  time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+};
 
 export default function ChatPage() {
+  const { user } = useAuth();
+  const location = useLocation();
+
+  const userActiveKey = user?.id ? `omragul_active_chat_${user.id}` : 'omragul_active_chat_guest';
+  const userConvIdKey = user?.id ? `omragul_active_conv_${user.id}` : 'omragul_active_conv_guest';
+
+  const [conversationId, setConversationId] = useState(() => {
+    return localStorage.getItem(userConvIdKey) || crypto.randomUUID();
+  });
+
   const [messages, setMessages] = useState(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) return JSON.parse(saved);
+      const saved = localStorage.getItem(userActiveKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
     } catch (e) {
       void e;
     }
-    return [
-      {
-        id: 'welcome',
-        role: 'assistant',
-        content: 'Hello! I am OMNIRAG, your offline multimodal intelligence assistant. Ask questions across your indexed knowledge corpus, or upload documents, images, and audio clips for retrieval.',
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      },
-    ];
+    return [WELCOME_MESSAGE];
   });
 
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
 
   // Voice recording state
@@ -51,14 +66,67 @@ export default function ChatPage() {
   const chatEndRef = useRef(null);
   const textareaRef = useRef(null);
 
-  // Save messages to session storage
+  // Helper to persist conversation to backend
+  const persistConversation = useCallback(async (msgList, convId) => {
+    if (!msgList || !Array.isArray(msgList) || !convId) return;
+    const userMsgs = msgList.filter((m) => m.role === 'user');
+    if (userMsgs.length === 0) return; // Don't persist empty conversations
+
+    const firstQuery = userMsgs[0]?.content || 'RAG Conversation';
+    const title = firstQuery.length > 50 ? `${firstQuery.slice(0, 50)}...` : firstQuery;
+
+    try {
+      setIsSaving(true);
+      await conversationApi.saveConversation({
+        conversationId: convId,
+        title,
+        messages: msgList.map((m) => ({
+          role: m.role,
+          content: m.content,
+          timestamp: new Date().toISOString(),
+        })),
+      });
+    } catch (err) {
+      console.warn('Could not persist conversation to backend:', err);
+    } finally {
+      setIsSaving(false);
+    }
+  }, []);
+
+  // Check for resume conversation from route state
+  useEffect(() => {
+    const resumeId = location.state?.conversationId;
+    if (resumeId) {
+      setConversationId(resumeId);
+      localStorage.setItem(userConvIdKey, resumeId);
+      conversationApi.getConversation(resumeId)
+        .then((conv) => {
+          if (conv && Array.isArray(conv.messages) && conv.messages.length > 0) {
+            const restored = conv.messages.map((m) => ({
+              id: m.messageId || `msg-${Date.now()}-${Math.random()}`,
+              role: m.role,
+              content: m.content,
+              time: m.timestamp ? new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent',
+            }));
+            setMessages(restored);
+            localStorage.setItem(userActiveKey, JSON.stringify(restored));
+          }
+        })
+        .catch((err) => {
+          console.warn('Failed to load conversation from backend:', err);
+        });
+    }
+  }, [location.state?.conversationId, userConvIdKey, userActiveKey]);
+
+  // Save messages to user-scoped storage
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(messages));
+      localStorage.setItem(userActiveKey, JSON.stringify(messages));
+      localStorage.setItem(userConvIdKey, conversationId);
     } catch (e) {
       void e;
     }
-  }, [messages]);
+  }, [messages, conversationId, userActiveKey, userConvIdKey]);
 
   // Auto-scroll on new message
   useEffect(() => {
@@ -130,22 +198,30 @@ export default function ChatPage() {
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
 
-      setMessages((prev) => [...prev, assistantMsg]);
+      setMessages((prev) => {
+        const next = [...prev, assistantMsg];
+        persistConversation(next, conversationId);
+        return next;
+      });
     } catch (err) {
       const errorDetail = err.response?.data?.detail || err.response?.data?.message || err.message || 'Service unreachable';
       const errorMsg = {
         id: `err-${Date.now()}`,
         role: 'assistant',
         isError: true,
-        content: `Error retrieving response from OMNIRAG agent: ${errorDetail}`,
+        content: `Error retrieving response from OMRAGUL agent: ${errorDetail}`,
         failedQuery: fullPrompt,
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
-      setMessages((prev) => [...prev, errorMsg]);
+      setMessages((prev) => {
+        const next = [...prev, errorMsg];
+        persistConversation(next, conversationId);
+        return next;
+      });
     } finally {
       setIsTyping(false);
     }
-  }, [input, attachment]);
+  }, [input, attachment, conversationId, persistConversation]);
 
   // Voice recording handlers
   const startRecording = async () => {
@@ -258,8 +334,17 @@ export default function ChatPage() {
     setTimeout(() => setCopiedId(null), 2000);
   };
 
-  // New Chat action
-  const handleNewChat = () => {
+  // New Chat action - safely persists current conversation before starting a new one
+  const handleNewChat = async () => {
+    // 1. Check whether current conversation contains user messages
+    const hasUserMsgs = messages.some((m) => m.role === 'user');
+    if (hasUserMsgs) {
+      // 2. Persist previous conversation before clearing
+      await persistConversation(messages, conversationId);
+    }
+
+    // 3. Create fresh conversation with new unique UUID
+    const newConvId = crypto.randomUUID();
     const reset = [
       {
         id: `welcome-${Date.now()}`,
@@ -268,8 +353,15 @@ export default function ChatPage() {
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       },
     ];
+
+    setConversationId(newConvId);
     setMessages(reset);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(reset));
+    try {
+      localStorage.setItem(userActiveKey, JSON.stringify(reset));
+      localStorage.setItem(userConvIdKey, newConvId);
+    } catch (e) {
+      void e;
+    }
   };
 
   return (
@@ -305,6 +397,11 @@ export default function ChatPage() {
           <span style={{ color: '#94a3b8' }}>
             {corpusStats.loading ? 'Checking indexed assets...' : `${corpusStats.totalDocs} indexed document(s)`}
           </span>
+          {isSaving && (
+            <span style={{ color: '#c084fc', display: 'flex', alignItems: 'center', gap: 4, marginLeft: 8 }}>
+              <Loader2 size={11} className="spin" /> Syncing conversation...
+            </span>
+          )}
         </div>
 
         <button

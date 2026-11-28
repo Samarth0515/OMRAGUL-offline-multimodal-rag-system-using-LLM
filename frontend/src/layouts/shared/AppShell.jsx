@@ -62,7 +62,7 @@ export function SidebarShell({
           <OmRagBrand collapsed={collapsed} />
           {!collapsed && (
             <span style={{ fontWeight: 800, fontSize: 15, whiteSpace: 'nowrap', letterSpacing: '0.02em', color: '#f1f5f9' }}>
-              OMNI-RAG
+              OMRAGUL
             </span>
           )}
         </div>
@@ -475,7 +475,7 @@ export function TopBar({ role, pageLabel }) {
                   {displayName}
                 </div>
                 <div style={{ fontSize: 11, color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {user?.email || `${role}@omnirag.local`}
+                  {user?.email || `${role}@omragul.local`}
                 </div>
               </div>
             </div>

@@ -46,6 +46,18 @@ public class UserController {
     }
 
     @PreAuthorize("hasAuthority('USER_READ')")
+    @GetMapping
+    public ResponseEntity<java.util.List<UserResponseDto>> getAllUsers(
+            @RequestParam(value = "search", required = false) String search,
+            @RequestParam(value = "role", required = false) String role,
+            @RequestParam(value = "status", required = false) String status
+    ) {
+        return ResponseEntity.ok(
+                userService.getAllUsers(search, role, status)
+        );
+    }
+
+    @PreAuthorize("hasAuthority('USER_READ')")
     @GetMapping("/{userId}")
     public ResponseEntity<UserResponseDto> getUser(
             @PathVariable UUID userId

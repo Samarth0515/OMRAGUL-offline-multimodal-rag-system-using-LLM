@@ -1,120 +1,67 @@
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Search, MessageSquare, ArrowRight, Clock, Trash2,
-  CheckCircle2, PlusCircle
+  CheckCircle2, Loader2, Sparkles
 } from 'lucide-react';
-
-const ACTIVE_STORAGE_KEY = 'omnirag_active_chat_session';
-const ARCHIVE_STORAGE_KEY = 'omnirag_chat_history_archive';
+import { conversationApi } from '../../api/services/conversationApi';
+import { useAuth } from '../../contexts/AuthContext';
 
 export default function ChatHistory() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+
+  const [conversations, setConversations] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [success, setSuccess] = useState(null);
+  const [error, setError] = useState(null);
 
-  const [activeSession, setActiveSession] = useState(() => {
+  const activeConvId = user?.id ? localStorage.getItem(`omragul_active_conv_${user.id}`) : null;
+
+  const loadConversations = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
-      const activeData = localStorage.getItem(ACTIVE_STORAGE_KEY);
-      if (activeData) {
-        const msgs = JSON.parse(activeData);
-        if (Array.isArray(msgs) && msgs.length > 0) {
-          const userMsgs = msgs.filter((m) => m.role === 'user');
-          const firstQuery = userMsgs.length > 0 ? userMsgs[0].content : 'General Inquiry';
-          return {
-            id: 'active_session',
-            title: firstQuery.length > 50 ? `${firstQuery.slice(0, 50)}...` : firstQuery,
-            preview: msgs[msgs.length - 1]?.content?.slice(0, 120) || 'Active retrieval session',
-            messagesCount: msgs.length,
-            lastUpdated: msgs[msgs.length - 1]?.time || 'Recent',
-            messages: msgs,
-          };
-        }
-      }
-    } catch (e) {
-      void e;
+      const data = await conversationApi.getConversations();
+      setConversations(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error('Failed to load user conversations:', err);
+      setError('Could not load chat history. Please verify connection.');
+    } finally {
+      setLoading(false);
     }
-    return null;
-  });
+  }, []);
 
-  const [archivedSessions, setArchivedSessions] = useState(() => {
-    try {
-      const archiveData = localStorage.getItem(ARCHIVE_STORAGE_KEY);
-      if (archiveData) {
-        const parsed = JSON.parse(archiveData);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (e) {
-      void e;
-    }
-    return [];
-  });
+  useEffect(() => {
+    loadConversations();
+  }, [loadConversations]);
 
-  const handleResume = (session) => {
-    if (session.id !== 'active_session') {
-      try {
-        localStorage.setItem(ACTIVE_STORAGE_KEY, JSON.stringify(session.messages));
-      } catch (e) {
-        void e;
-      }
-    }
-    navigate('/user/chat');
+  const handleResume = (conv) => {
+    const targetId = conv.conversationId || conv.id;
+    navigate('/user/chat', { state: { conversationId: targetId } });
   };
 
-  const handleArchiveCurrent = () => {
-    if (!activeSession) return;
-    const newArchive = [
-      {
-        id: `archive_${Date.now()}`,
-        title: activeSession.title,
-        preview: activeSession.preview,
-        messagesCount: activeSession.messagesCount,
-        lastUpdated: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        messages: activeSession.messages,
-      },
-      ...archivedSessions,
-    ];
-    setArchivedSessions(newArchive);
+  const handleDelete = async (e, convId) => {
+    e.stopPropagation();
+    if (!window.confirm('Delete this conversation from your history?')) return;
     try {
-      localStorage.setItem(ARCHIVE_STORAGE_KEY, JSON.stringify(newArchive));
-      localStorage.removeItem(ACTIVE_STORAGE_KEY);
-      setActiveSession(null);
-      setSuccess('Current conversation archived successfully.');
+      await conversationApi.deleteConversation(convId);
+      setConversations((prev) => prev.filter((c) => (c.conversationId || c.id) !== convId));
+      setSuccess('Conversation deleted successfully.');
       setTimeout(() => setSuccess(null), 3000);
-    } catch (e) {
-      void e;
+    } catch (err) {
+      console.error('Failed to delete conversation:', err);
+      alert('Failed to delete conversation.');
     }
   };
 
-  const handleDeleteArchive = (id) => {
-    const updated = archivedSessions.filter((s) => s.id !== id);
-    setArchivedSessions(updated);
-    try {
-      localStorage.setItem(ARCHIVE_STORAGE_KEY, JSON.stringify(updated));
-    } catch (e) {
-      void e;
-    }
-  };
-
-  const handleClearAll = () => {
-    if (!window.confirm('Are you sure you want to clear your local chat history?')) return;
-    localStorage.removeItem(ACTIVE_STORAGE_KEY);
-    localStorage.removeItem(ARCHIVE_STORAGE_KEY);
-    setActiveSession(null);
-    setArchivedSessions([]);
-    setSuccess('All chat history cleared from your browser.');
-    setTimeout(() => setSuccess(null), 3000);
-  };
-
-  const allSessions = [
-    ...(activeSession ? [{ ...activeSession, isActive: true }] : []),
-    ...archivedSessions.map((s) => ({ ...s, isActive: false })),
-  ];
-
-  const filteredSessions = allSessions.filter((s) =>
-    (s.title || '').toLowerCase().includes(search.toLowerCase()) ||
-    (s.preview || '').toLowerCase().includes(search.toLowerCase())
-  );
+  const filtered = conversations.filter((c) => {
+    const q = search.toLowerCase();
+    const titleMatch = (c.title || '').toLowerCase().includes(q);
+    const lastMsgMatch = (c.messages?.[c.messages.length - 1]?.content || '').toLowerCase().includes(q);
+    return titleMatch || lastMsgMatch;
+  });
 
   return (
     <div style={wrap}>
@@ -129,25 +76,30 @@ export default function ChatHistory() {
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          {activeSession && (
-            <button onClick={handleArchiveCurrent} style={ghostBtn}>
-              <PlusCircle size={14} /> Archive Current Session
-            </button>
-          )}
-
-          {allSessions.length > 0 && (
-            <button onClick={handleClearAll} style={dangerBtn}>
-              <Trash2 size={13} /> Clear All History
-            </button>
-          )}
-        </div>
+        <button
+          onClick={() => navigate('/user/chat')}
+          style={primaryBtn}
+        >
+          <Sparkles size={14} /> New Chat Session
+        </button>
       </div>
 
       {success && (
         <div style={successBox}>
           <CheckCircle2 size={15} color="#10b981" />
           <span>{success}</span>
+        </div>
+      )}
+
+      {error && (
+        <div style={{ ...successBox, background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: '#fca5a5', justifyContent: 'space-between' }}>
+          <span>{error}</span>
+          <button
+            onClick={loadConversations}
+            style={{ ...primaryBtn, padding: '4px 10px', fontSize: 11, background: '#ef4444' }}
+          >
+            Retry
+          </button>
         </div>
       )}
 
@@ -163,67 +115,85 @@ export default function ChatHistory() {
       </div>
 
       {/* History Items */}
-      {filteredSessions.length === 0 ? (
+      {loading ? (
+        <div style={{ padding: '60px 0', textAlign: 'center', color: '#94a3b8', fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+          <Loader2 size={16} className="spin" /> Loading your conversation history...
+        </div>
+      ) : error ? null : filtered.length === 0 ? (
         <div style={{ padding: '60px 0', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
-          No active or archived conversations found.
-          <div style={{ marginTop: 12 }}>
+          {search ? 'No conversations matched your filter.' : 'No saved conversations found for your account.'}
+          <div style={{ marginTop: 16 }}>
             <button onClick={() => navigate('/user/chat')} style={primaryBtn}>
-              Start New RAG Search Query
+              Start a New Conversation
             </button>
           </div>
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {filteredSessions.map((c) => (
-            <div
-              key={c.id}
-              onClick={() => handleResume(c)}
-              style={historyCard}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <MessageSquare size={16} color={c.isActive ? '#10b981' : '#c084fc'} />
-                  <span style={{ fontWeight: 700, fontSize: 14, color: '#f1f5f9' }}>{c.title}</span>
-                  {c.isActive && (
-                    <span style={{
-                      fontSize: 10, padding: '2px 8px', borderRadius: 99, fontWeight: 700,
-                      background: 'rgba(16,185,129,0.15)', color: '#10b981',
-                    }}>
-                      Current Active Session
-                    </span>
-                  )}
-                </div>
+          {filtered.map((c) => {
+            const id = c.conversationId || c.conversation_id || c.id;
+            const isActive = activeConvId && activeConvId === id;
+            const msgsCount = Array.isArray(c.messages)
+              ? c.messages.length
+              : (c.messagesCount || c.messageCount || 0);
+            const rawDate = c.updatedAt || c.updated_at || c.createdAt || c.created_at;
+            const lastUpdated = rawDate
+              ? new Date(rawDate).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })
+              : (c.lastUpdated || 'Recent');
+            const preview = c.messages?.[c.messages.length - 1]?.content || c.preview || 'No message preview';
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <span style={{ fontSize: 11, color: '#64748b', display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <Clock size={11} /> {c.lastUpdated}
-                  </span>
-                  {!c.isActive && (
+            return (
+              <div
+                key={id}
+                onClick={() => handleResume(c)}
+                style={{
+                  ...historyCard,
+                  borderColor: isActive ? 'rgba(16,185,129,0.4)' : 'rgba(255,255,255,0.07)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <MessageSquare size={16} color={isActive ? '#10b981' : '#c084fc'} />
+                    <span style={{ fontWeight: 700, fontSize: 14, color: '#f1f5f9' }}>{c.title || 'Untitled Conversation'}</span>
+                    {isActive && (
+                      <span style={{
+                        fontSize: 10, padding: '2px 8px', borderRadius: 99, fontWeight: 700,
+                        background: 'rgba(16,185,129,0.15)', color: '#10b981',
+                      }}>
+                        Active Session
+                      </span>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <span style={{ fontSize: 11, color: '#64748b', display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <Clock size={11} /> {lastUpdated}
+                    </span>
                     <button
-                      onClick={(e) => { e.stopPropagation(); handleDeleteArchive(c.id); }}
-                      style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: 2 }}
+                      onClick={(e) => handleDelete(e, id)}
+                      style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: 4 }}
                       title="Delete saved conversation"
                     >
-                      <Trash2 size={13} />
+                      <Trash2 size={14} />
                     </button>
-                  )}
+                  </div>
+                </div>
+
+                <p style={{ fontSize: 12, color: '#94a3b8', margin: '8px 0 12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {preview}
+                </p>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: 10 }}>
+                  <span style={{ fontSize: 11, color: '#64748b' }}>
+                    {msgsCount} message(s) stored
+                  </span>
+                  <span style={{ fontSize: 12, color: '#a5b4fc', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}>
+                    Resume Conversation in Chat <ArrowRight size={13} />
+                  </span>
                 </div>
               </div>
-
-              <p style={{ fontSize: 12, color: '#94a3b8', margin: '8px 0 12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {c.preview}
-              </p>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: 10 }}>
-                <span style={{ fontSize: 11, color: '#64748b' }}>
-                  {c.messagesCount} message(s) exchanged
-                </span>
-                <span style={{ fontSize: 12, color: '#a5b4fc', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}>
-                  Resume Conversation in Chat <ArrowRight size={13} />
-                </span>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
@@ -235,6 +205,4 @@ const searchWrap = { display: 'flex', alignItems: 'center', gap: 8, background: 
 const searchInput = { flex: 1, background: 'none', border: 'none', outline: 'none', fontSize: 13, color: '#f1f5f9' };
 const historyCard = { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 14, padding: '16px 18px', cursor: 'pointer', transition: 'border-color 0.15s, transform 0.15s' };
 const primaryBtn = { display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 18px', borderRadius: 8, background: 'linear-gradient(135deg,#7c3aed,#6366f1)', border: 'none', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer' };
-const ghostBtn = { display: 'flex', alignItems: 'center', gap: 6, padding: '7px 14px', borderRadius: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', color: '#cbd5e1', fontSize: 12, fontWeight: 600, cursor: 'pointer' };
-const dangerBtn = { display: 'flex', alignItems: 'center', gap: 6, padding: '7px 14px', borderRadius: 8, border: '1px solid rgba(239,68,68,0.3)', background: 'rgba(239,68,68,0.1)', color: '#ef4444', fontWeight: 600, fontSize: 12, cursor: 'pointer' };
 const successBox = { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 10, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.25)', color: '#6ee7b7', fontSize: 12 };

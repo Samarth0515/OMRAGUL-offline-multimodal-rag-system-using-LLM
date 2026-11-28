@@ -62,7 +62,7 @@ export default function LandingPage() {
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <OmRagBrand size={32} />
-          <span style={{ fontWeight: 800, fontSize: 18, letterSpacing: '-0.02em', color: '#fff' }}>OMNI-RAG</span>
+          <span style={{ fontWeight: 800, fontSize: 18, letterSpacing: '-0.02em', color: '#fff' }}>OMRAGUL</span>
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           <button onClick={goToLogin} style={ghostBtn}>Sign In</button>
@@ -100,7 +100,7 @@ export default function LandingPage() {
 
         <p style={{ fontSize: 17, color: '#94a3b8', maxWidth: 560, margin: '0 auto 40px', lineHeight: 1.7 }}>
           Ingest PDFs, images, audio, and video into unified semantic vector stores.
-          OMNI-RAG provides grounded retrieval, citations, and automated multi-stage
+          OMRAGUL provides grounded retrieval, citations, and automated multi-stage
           processing pipelines for mission-critical queries.
         </p>
 
@@ -198,7 +198,7 @@ export default function LandingPage() {
             Access the administrative control center or controller document pipelines now.
           </p>
           <button onClick={goToLogin} style={{ ...primaryBtn, padding: '14px 36px', fontSize: 16 }}>
-            Launch OMNI-RAG Console
+            Launch OMRAGUL Console
           </button>
         </div>
       </section>
@@ -212,7 +212,7 @@ export default function LandingPage() {
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Brain size={16} color="#7c3aed" />
-          <span style={{ color: '#64748b', fontSize: 13 }}>© 2026 OMNI-RAG Enterprise Platform.</span>
+          <span style={{ color: '#64748b', fontSize: 13 }}>© 2026 OMRAGUL — Omni-Modal Retrieval-Augmented Generation with Unified Lifecycle.</span>
         </div>
         <div style={{ display: 'flex', gap: 20 }}>
           {['Security', 'Architecture', 'API Docs', 'Status'].map((l) => (

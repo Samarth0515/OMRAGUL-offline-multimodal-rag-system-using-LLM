@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useLocation, useNavigate, Outlet } from 'react-router-dom';
 import {
-  LayoutDashboard, Upload, FlaskConical, ClipboardCheck, Cpu,
+  LayoutDashboard, Upload, FlaskConical, Cpu, FileText
 } from 'lucide-react';
 import { SidebarShell, TopBar } from './shared/AppShell';
 import { ErrorBoundary } from '../components/ErrorBoundary';
@@ -9,16 +9,16 @@ import { ErrorBoundary } from '../components/ErrorBoundary';
 const NAV = [
   { path: '/controller/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
   { path: '/controller/upload',    icon: Upload,          label: 'Upload Docs' },
+  { path: '/controller/evidence',  icon: FileText,        label: 'Evidence Management' },
   { path: '/controller/testing',   icon: FlaskConical,    label: 'Testing' },
-  { path: '/controller/approval',  icon: ClipboardCheck,  label: 'Request & Approval' },
   { path: '/controller/models',    icon: Cpu,             label: 'Model Dashboard' },
 ];
 
 const PAGE_LABELS = {
   '/controller/dashboard': 'Controller Dashboard',
   '/controller/upload':    'Upload Documents & Ingest',
+  '/controller/evidence':  'Evidence Management',
   '/controller/testing':   'Model Testing',
-  '/controller/approval':  'Ingestion Queue & Approval',
   '/controller/models':    'Model Dashboard & Resources',
 };
 

@@ -50,6 +50,13 @@ public class UserSession {
     @Column(name = "logout_time")
     private Instant logoutTime;
 
+    @Column(name = "selected_role", length = 50)
+    private String selectedRole;
+
+    @Builder.Default
+    @Column(name = "session_status", length = 50)
+    private String sessionStatus = "ACTIVE";
+
     @Builder.Default
     @Column(name = "active", nullable = false)
     private Boolean active = true;

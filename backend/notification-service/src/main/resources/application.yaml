@@ -7,8 +7,8 @@ spring:
 
   datasource:
     url: ${NOTIFICATION_DB_URL:jdbc:postgresql://localhost:5432/notification_db}
-    username: ${NOTIFICATION_DB_USERNAME:}
-    password: ${NOTIFICATION_DB_PASSWORD:}
+    username: ${NOTIFICATION_DB_USERNAME:postgres}
+    password: ${NOTIFICATION_DB_PASSWORD:Manager@123}
     driver-class-name: org.postgresql.Driver
 
   jpa:

@@ -17,12 +17,14 @@ import AdminDashboard from './pages/admin/AdminDashboard';
 import AdminDocuments from './pages/admin/AdminDocuments';
 import AdminAnalytics from './pages/admin/AdminAnalytics';
 import UserManagement from './pages/admin/UserManagement';
+import AdminRequestApproval from './pages/admin/RequestApproval';
+import AdminEvidence from './pages/admin/EvidenceManagement';
 
 // Controller Pages
 import ControllerDashboard from './pages/controller/ControllerDashboard';
 import UploadDocs from './pages/controller/UploadDocs';
 import Testing from './pages/controller/Testing';
-import RequestApproval from './pages/controller/RequestApproval';
+import ControllerEvidence from './pages/controller/EvidenceManagement';
 import ModelDashboard from './pages/controller/ModelDashboard';
 
 // User Pages
@@ -52,7 +54,9 @@ export default function App() {
             >
               <Route index element={<Navigate to="/admin/dashboard" replace />} />
               <Route path="dashboard" element={<AdminDashboard />} />
+              <Route path="approval" element={<AdminRequestApproval />} />
               <Route path="documents" element={<AdminDocuments />} />
+              <Route path="evidence" element={<AdminEvidence />} />
               <Route path="analytics" element={<AdminAnalytics />} />
               <Route path="users" element={<UserManagement />} />
             </Route>
@@ -70,8 +74,9 @@ export default function App() {
               <Route path="dashboard" element={<ControllerDashboard />} />
               <Route path="upload" element={<UploadDocs />} />
               <Route path="testing" element={<Testing />} />
-              <Route path="approval" element={<RequestApproval />} />
+              <Route path="evidence" element={<ControllerEvidence />} />
               <Route path="models" element={<ModelDashboard />} />
+              <Route path="approval" element={<Navigate to="/controller/dashboard" replace />} />
             </Route>
 
             {/* Standard User Workspace */}

@@ -180,7 +180,7 @@ export default function UploadDocs() {
   };
 
   const clearCompleted = () => {
-    setQueue((prev) => prev.filter((item) => item.status !== 'COMPLETED'));
+    setQueue((prev) => prev.filter((item) => item.status !== 'COMPLETED' && item.status !== 'PENDING_APPROVAL'));
   };
 
   const clearAllQueue = () => {
@@ -217,8 +217,8 @@ export default function UploadDocs() {
         knowledgeBaseId: targetKbId,
         name: item.name,
         originalFilename: item.name,
-        storedFilename: `omnirag_${Date.now()}_${item.name.replace(/\s+/g, '_')}`,
-        storagePath: `minio://omnirag-corpus/${item.name.replace(/\s+/g, '_')}`,
+        storedFilename: `omragul_${Date.now()}_${item.name.replace(/\s+/g, '_')}`,
+        storagePath: `minio://omragul-corpus/${item.name.replace(/\s+/g, '_')}`,
         fileExtension: item.ext,
         mimeType: item.type,
         fileSizeBytes: item.size,
@@ -263,8 +263,9 @@ export default function UploadDocs() {
         if (curStatus === 'COMPLETED') {
           pollingJobsRef.current.delete(jobId);
           setQueue((prev) =>
-            prev.map((q) => (q.id === item.id ? { ...q, status: 'COMPLETED', stage: 'Indexed & Ready', progress: 100 } : q))
+            prev.map((q) => (q.id === item.id ? { ...q, status: 'PENDING_APPROVAL', stage: 'Staged & Awaiting Approval', progress: 100 } : q))
           );
+          fetchRecentJobs();
           break;
         } else if (curStatus === 'FAILED' || curStatus === 'CANCELLED') {
           pollingJobsRef.current.delete(jobId);
@@ -380,8 +381,8 @@ export default function UploadDocs() {
   };
 
   const idleCount = queue.filter((i) => i.status === 'IDLE').length;
-  const completedCount = queue.filter((i) => i.status === 'COMPLETED').length;
-  const runningCount = queue.filter((i) => i.status === 'RUNNING' || i.status === 'HASHING' || i.status === 'REGISTERING').length;
+  const completedCount = queue.filter((i) => i.status === 'COMPLETED' || i.status === 'PENDING_APPROVAL').length;
+  const runningCount = queue.filter((i) => i.status === 'RUNNING' || i.status === 'HASHING' || i.status === 'REGISTERING' || i.status === 'ENQUEUED').length;
 
   return (
     <div style={wrap}>
@@ -593,7 +594,13 @@ export default function UploadDocs() {
                       <div style={{
                         height: '100%',
                         width: `${item.progress}%`,
-                        background: item.status === 'FAILED' ? '#ef4444' : item.status === 'COMPLETED' ? '#10b981' : 'linear-gradient(90deg, #7c3aed, #60a5fa)',
+                        background: item.status === 'FAILED'
+                          ? '#ef4444'
+                          : item.status === 'COMPLETED'
+                          ? '#10b981'
+                          : item.status === 'PENDING_APPROVAL'
+                          ? '#f59e0b'
+                          : 'linear-gradient(90deg, #7c3aed, #60a5fa)',
                         borderRadius: 99,
                         transition: 'width 0.3s ease',
                       }} />
@@ -601,11 +608,27 @@ export default function UploadDocs() {
                   </div>
 
                   {/* Status Badge */}
-                  <div style={{ width: 100, textAlign: 'center' }}>
+                  <div style={{ width: 120, textAlign: 'center' }}>
                     <span style={{
                       fontSize: 10, padding: '3px 8px', borderRadius: 99, fontWeight: 700,
-                      background: item.status === 'COMPLETED' ? 'rgba(16,185,129,0.15)' : item.status === 'FAILED' ? 'rgba(239,68,68,0.15)' : item.status === 'RUNNING' ? 'rgba(99,102,241,0.15)' : 'rgba(255,255,255,0.05)',
-                      color: item.status === 'COMPLETED' ? '#10b981' : item.status === 'FAILED' ? '#ef4444' : item.status === 'RUNNING' ? '#a5b4fc' : '#94a3b8',
+                      background: item.status === 'COMPLETED'
+                        ? 'rgba(16,185,129,0.15)'
+                        : item.status === 'PENDING_APPROVAL'
+                        ? 'rgba(245,158,11,0.15)'
+                        : item.status === 'FAILED'
+                        ? 'rgba(239,68,68,0.15)'
+                        : item.status === 'RUNNING'
+                        ? 'rgba(99,102,241,0.15)'
+                        : 'rgba(255,255,255,0.05)',
+                      color: item.status === 'COMPLETED'
+                        ? '#10b981'
+                        : item.status === 'PENDING_APPROVAL'
+                        ? '#f59e0b'
+                        : item.status === 'FAILED'
+                        ? '#ef4444'
+                        : item.status === 'RUNNING'
+                        ? '#a5b4fc'
+                        : '#94a3b8',
                     }}>
                       {item.status}
                     </span>

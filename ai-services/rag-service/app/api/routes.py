@@ -158,3 +158,19 @@ async def search(request: SearchRequest):
             status_code=500,
             detail="Unable to search vector store"
         )
+
+
+@router.delete("/documents/{document_id}")
+async def delete_document_chunks(document_id: str):
+    try:
+        deleted = vector_store.delete_by_document_id(document_id)
+        return {
+            "document_id": document_id,
+            "deleted_chunks": deleted,
+            "status": "SUCCESS"
+        }
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unable to delete document chunks: {str(e)}"
+        )

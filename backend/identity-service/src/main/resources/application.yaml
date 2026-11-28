@@ -10,8 +10,8 @@ spring:
 
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/identity_db}
-    username: ${IDENTITY_DB_USERNAME:${SPRING_DATASOURCE_USERNAME:}}
-    password: ${IDENTITY_DB_PASSWORD:${SPRING_DATASOURCE_PASSWORD:}}
+    username: ${IDENTITY_DB_USERNAME:${SPRING_DATASOURCE_USERNAME:postgres}}
+    password: ${IDENTITY_DB_PASSWORD:${SPRING_DATASOURCE_PASSWORD:Manager@123}}
     driver-class-name: org.postgresql.Driver
 
   jpa:

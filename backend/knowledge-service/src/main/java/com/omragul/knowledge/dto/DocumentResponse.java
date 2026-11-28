@@ -24,6 +24,9 @@ public class DocumentResponse {
     private Integer currentVersion;
 
     private String processingStatus;
+    private String approvalStatus;
+    private String documentType;
+    private Integer retryCount;
     private String status;
 
     private LocalDateTime createdAt;
@@ -212,5 +215,29 @@ public class DocumentResponse {
 
     public void setVersion(Integer version) {
         this.version = version;
+    }
+
+    public String getApprovalStatus() {
+        return approvalStatus;
+    }
+
+    public void setApprovalStatus(String approvalStatus) {
+        this.approvalStatus = approvalStatus;
+    }
+
+    public String getDocumentType() {
+        return documentType;
+    }
+
+    public void setDocumentType(String documentType) {
+        this.documentType = documentType;
+    }
+
+    public Integer getRetryCount() {
+        return retryCount;
+    }
+
+    public void setRetryCount(Integer retryCount) {
+        this.retryCount = retryCount;
     }
 }

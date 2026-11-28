@@ -62,6 +62,9 @@ public class User extends AuditableEntity {
     @Column(name = "last_login_at")
     private Instant lastLoginAt;
 
+    @Column(name = "last_logout_at")
+    private Instant lastLogoutAt;
+
     @OneToOne(
             mappedBy = "user",
             cascade = CascadeType.ALL,
