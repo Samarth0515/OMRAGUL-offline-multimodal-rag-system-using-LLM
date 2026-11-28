@@ -27,7 +27,7 @@ const processQueue = (error, token = null) => {
 // Request Interceptor: Attach JWT Bearer Token
 apiClient.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('omnirag_access_token');
+    const token = localStorage.getItem('omragul_access_token') || localStorage.getItem('omnirag_access_token');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -60,7 +60,7 @@ apiClient.interceptors.response.use(
       originalRequest._retry = true;
       isRefreshing = true;
 
-      const refreshToken = localStorage.getItem('omnirag_refresh_token');
+      const refreshToken = localStorage.getItem('omragul_refresh_token') || localStorage.getItem('omnirag_refresh_token');
 
       if (!refreshToken) {
         isRefreshing = false;
@@ -76,8 +76,10 @@ apiClient.interceptors.response.use(
         const accessToken = response.data.accessToken || response.data.access_token;
         const newRefreshToken = response.data.refreshToken || response.data.refresh_token;
 
+        localStorage.setItem('omragul_access_token', accessToken);
         localStorage.setItem('omnirag_access_token', accessToken);
         if (newRefreshToken) {
+          localStorage.setItem('omragul_refresh_token', newRefreshToken);
           localStorage.setItem('omnirag_refresh_token', newRefreshToken);
         }
 
@@ -100,9 +102,16 @@ apiClient.interceptors.response.use(
 );
 
 function handleAuthFailure() {
+  localStorage.removeItem('omragul_access_token');
+  localStorage.removeItem('omragul_refresh_token');
+  localStorage.removeItem('omragul_user');
+  localStorage.removeItem('omragul_role');
+  localStorage.removeItem('omragul_selected_role');
   localStorage.removeItem('omnirag_access_token');
   localStorage.removeItem('omnirag_refresh_token');
   localStorage.removeItem('omnirag_user');
+  localStorage.removeItem('omnirag_role');
+  window.dispatchEvent(new CustomEvent('omragul:auth_logout'));
   window.dispatchEvent(new CustomEvent('omnirag:auth_logout'));
 }
 

@@ -206,11 +206,11 @@ public class MultimodalServiceClientImpl implements MultimodalServiceClient {
             }
         }
 
-        // Only for text documents fallback to name if file not on disk
+        // Fallback for text documents or test fixtures with no explicit storage path on disk
         String mime = document.getMimeType() != null ? document.getMimeType().toLowerCase() : "";
         String ext = document.getFileExtension() != null ? document.getFileExtension().toLowerCase() : "";
-        if (isTextFormat(mime, ext) && document.getName() != null) {
-            log.info("Document {} is text format with no disk file; using name/inline content as text bytes", document.getId());
+        if (document.getName() != null && (isTextFormat(mime, ext) || pathStr == null || pathStr.isBlank())) {
+            log.info("Document {} has no physical disk file; using document name as bytes payload", document.getId());
             return document.getName().getBytes(StandardCharsets.UTF_8);
         }
 

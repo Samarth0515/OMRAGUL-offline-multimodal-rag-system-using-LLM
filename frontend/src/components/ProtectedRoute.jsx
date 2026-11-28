@@ -26,7 +26,7 @@ export function ProtectedRoute({ allowedRoles = null, children }) {
           borderRadius: '50%',
           animation: 'spin 0.8s linear infinite',
         }} />
-        <span>Authenticating OMNIRAG session...</span>
+        <span>Authenticating OMRAGUL session...</span>
       </div>
     );
   }

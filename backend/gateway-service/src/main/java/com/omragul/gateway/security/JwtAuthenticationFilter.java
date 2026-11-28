@@ -39,18 +39,24 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             FilterChain filterChain
     ) throws ServletException, IOException {
 
+        String token = null;
         String authHeader = request.getHeader("Authorization");
 
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
-            String token = authHeader.substring(7).trim();
+            token = authHeader.substring(7).trim();
+        } else if (request.getParameter("token") != null && !request.getParameter("token").isBlank()) {
+            token = request.getParameter("token").trim();
+        } else if (request.getParameter("access_token") != null && !request.getParameter("access_token").isBlank()) {
+            token = request.getParameter("access_token").trim();
+        }
 
-            if (jwtValidator.isTokenValid(token)) {
-                try {
-                    Claims claims = jwtValidator.extractClaims(token);
-                    UUID userId = jwtValidator.extractUserId(claims);
-                    List<String> roles = jwtValidator.extractRoles(claims);
-                    String username = jwtValidator.extractUsername(claims);
-                    String email = jwtValidator.extractEmail(claims);
+        if (token != null && jwtValidator.isTokenValid(token)) {
+            try {
+                Claims claims = jwtValidator.extractClaims(token);
+                UUID userId = jwtValidator.extractUserId(claims);
+                List<String> roles = jwtValidator.extractRoles(claims);
+                String username = jwtValidator.extractUsername(claims);
+                String email = jwtValidator.extractEmail(claims);
 
                     var authorities = roles.stream()
                             .map(role -> role.startsWith("ROLE_") ? role : "ROLE_" + role)
@@ -75,7 +81,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     // Invalid claims or invalid UUID format; context remains unauthenticated
                 }
             }
-        }
 
         filterChain.doFilter(request, response);
     }

@@ -15,6 +15,7 @@ import com.omragul.processing.repository.ProcessingJobRepository;
 import com.omragul.processing.service.ProcessingJobService;
 import com.omragul.processing.service.ProcessingOrchestrator;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.data.domain.Page;
@@ -41,6 +42,7 @@ public class ProcessingJobServiceImpl implements ProcessingJobService {
 
     private final ProcessingJobRepository repository;
     private final ProcessingOrchestrator orchestrator;
+    private final com.omragul.processing.client.KnowledgeServiceClient knowledgeServiceClient;
     private final int defaultMaxAttempts;
 
     public ProcessingJobServiceImpl(
@@ -48,9 +50,37 @@ public class ProcessingJobServiceImpl implements ProcessingJobService {
             @Lazy ProcessingOrchestrator orchestrator,
             @Value("${processing.orchestration.max-attempts:3}") int defaultMaxAttempts
     ) {
+        this(repository, orchestrator, null, defaultMaxAttempts);
+    }
+
+    @Autowired
+    public ProcessingJobServiceImpl(
+            ProcessingJobRepository repository,
+            @Lazy ProcessingOrchestrator orchestrator,
+            com.omragul.processing.client.KnowledgeServiceClient knowledgeServiceClient,
+            @Value("${processing.orchestration.max-attempts:3}") int defaultMaxAttempts
+    ) {
         this.repository = repository;
         this.orchestrator = orchestrator;
+        this.knowledgeServiceClient = knowledgeServiceClient;
         this.defaultMaxAttempts = defaultMaxAttempts;
+    }
+
+    private ProcessingJobResponse enrichJobResponse(ProcessingJobResponse response) {
+        if (response == null || response.getDocumentId() == null || knowledgeServiceClient == null) {
+            return response;
+        }
+        try {
+            knowledgeServiceClient.getDocument(response.getDocumentId()).ifPresent(doc -> {
+                String docName = doc.getName() != null && !doc.getName().isBlank() ? doc.getName() : doc.getOriginalFilename();
+                response.setDocumentName(docName);
+                response.setDocumentType(doc.getDocumentType());
+                response.setApprovalStatus(doc.getApprovalStatus());
+            });
+        } catch (Exception e) {
+            log.debug("Could not enrich job response with document metadata for doc {}: {}", response.getDocumentId(), e.getMessage());
+        }
+        return response;
     }
 
     @Override
@@ -109,7 +139,7 @@ public class ProcessingJobServiceImpl implements ProcessingJobService {
             orchestrator.submitJob(saved.getId());
         }
 
-        return ProcessingJobResponse.fromEntity(saved);
+        return enrichJobResponse(ProcessingJobResponse.fromEntity(saved));
     }
 
     @Override
@@ -117,7 +147,7 @@ public class ProcessingJobServiceImpl implements ProcessingJobService {
     public ProcessingJobResponse getJobById(UUID jobId) {
         ProcessingJob job = repository.findById(jobId)
                 .orElseThrow(() -> new JobNotFoundException(jobId));
-        return ProcessingJobResponse.fromEntity(job);
+        return enrichJobResponse(ProcessingJobResponse.fromEntity(job));
     }
 
     @Override
@@ -145,7 +175,7 @@ public class ProcessingJobServiceImpl implements ProcessingJobService {
         } else {
             page = repository.findAll(pageable);
         }
-        return page.map(ProcessingJobResponse::fromEntity);
+        return page.map(job -> enrichJobResponse(ProcessingJobResponse.fromEntity(job)));
     }
 
     @Override
@@ -181,7 +211,7 @@ public class ProcessingJobServiceImpl implements ProcessingJobService {
 
         orchestrator.submitJob(saved.getId());
 
-        return ProcessingJobResponse.fromEntity(saved);
+        return enrichJobResponse(ProcessingJobResponse.fromEntity(saved));
     }
 
     @Override
@@ -209,7 +239,7 @@ public class ProcessingJobServiceImpl implements ProcessingJobService {
         ProcessingJob saved = repository.save(job);
         log.info("Job {} successfully cancelled", jobId);
 
-        return ProcessingJobResponse.fromEntity(saved);
+        return enrichJobResponse(ProcessingJobResponse.fromEntity(saved));
     }
 
     @Override

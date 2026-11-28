@@ -28,6 +28,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.UUID;
 
 @Service
@@ -43,6 +44,8 @@ public class AuthServiceImpl implements AuthService {
 
     private final UserRoleRepository userRoleRepository;
     private final RoleRepository roleRepository;
+    private final com.omragul.identity.repository.UserRepository userRepository;
+    private final com.omragul.identity.repository.UserSessionRepository userSessionRepository;
     private final com.omragul.identity.service.security.RbacAuthorizationService rbacAuthorizationService;
 
     @Value("${identity.jwt.expiration-minutes}")
@@ -163,13 +166,43 @@ public class AuthServiceImpl implements AuthService {
                 user.getUserId()
         );
 
+        // 5. Determine active role and validate role selection if provided
+        java.util.List<UserRole> assignedRoles = userRoleRepository.findByUserUserId(user.getUserId());
+        String selectedRole;
+        if (request.getSelectedRole() != null && !request.getSelectedRole().isBlank()) {
+            selectedRole = request.getSelectedRole().trim().toUpperCase().replace("ROLE_", "");
+            String roleToCheck = selectedRole;
+            boolean hasAuthority = assignedRoles.stream()
+                    .filter(ur -> ur.getRole() != null && ur.getRole().getRoleName() != null)
+                    .anyMatch(ur -> ur.getRole().getRoleName().name().equalsIgnoreCase(roleToCheck));
+            if (!hasAuthority) {
+                throw new com.omragul.identity.exception.NotAuthorizedException("Not authorized");
+            }
+        } else {
+            if (!assignedRoles.isEmpty() && assignedRoles.get(0).getRole() != null) {
+                selectedRole = assignedRoles.get(0).getRole().getRoleName().name();
+            } else {
+                selectedRole = "USER";
+            }
+        }
 
-        // 5. Generate access token with permissions
+        // 6. Record active session (login timestamp already saved by loginAttemptService.recordSuccessfulLogin)
+        com.omragul.identity.entity.audit.UserSession session = com.omragul.identity.entity.audit.UserSession.builder()
+                .user(user)
+                .jwtId(UUID.randomUUID().toString())
+                .selectedRole(selectedRole)
+                .sessionStatus("ACTIVE")
+                .active(true)
+                .loginTime(Instant.now())
+                .build();
+        userSessionRepository.save(session);
+
+        // 7. Generate access token with permissions and selectedRole
         java.util.Set<String> permissions = rbacAuthorizationService.getUserPermissions(user.getUserId());
         String accessToken =
-                jwtService.generateAccessToken(user, permissions);
+                jwtService.generateAccessToken(user, permissions, selectedRole);
 
-        // 6. Generate refresh token
+        // 8. Generate refresh token
         String refreshToken =
                 refreshTokenService.createToken(
                         user.getUserId(),
@@ -178,11 +211,20 @@ public class AuthServiceImpl implements AuthService {
                         null
                 );
 
-        // 7. Map user to response DTO
+        // 9. Map user to response DTO with roles and timestamps
         UserResponseDto userResponse =
                 userMapper.toResponseDto(user);
+        userResponse.setAccountLocked(Boolean.TRUE.equals(user.getAccountLocked()) || user.getStatus() == UserStatus.LOCKED);
+        userResponse.setLastLoginAt(user.getLastLoginAt());
+        userResponse.setLastLogoutAt(user.getLastLogoutAt());
+        userResponse.setCreatedAt(user.getCreatedAt());
+        userResponse.setRoles(assignedRoles.stream()
+                .filter(ur -> ur.getRole() != null && ur.getRole().getRoleName() != null)
+                .map(ur -> ur.getRole().getRoleName().name())
+                .distinct()
+                .toList());
 
-        // 8. Build login response
+        // 10. Build login response
         return new LoginResponseDto(
                 accessToken,
                 refreshToken,
@@ -231,14 +273,43 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public void logout(String refreshToken) {
+        try {
+            RefreshToken storedToken = refreshTokenService.validateToken(refreshToken);
+            if (storedToken != null && storedToken.getUser() != null) {
+                User user = storedToken.getUser();
+                user.setLastLogoutAt(Instant.now());
+                userRepository.save(user);
 
+                var activeSessions = userSessionRepository.findByUserUserIdAndActiveTrue(user.getUserId());
+                for (var s : activeSessions) {
+                    s.setActive(false);
+                    s.setLogoutTime(Instant.now());
+                    s.setSessionStatus("TERMINATED");
+                    userSessionRepository.save(s);
+                }
+            }
+        } catch (Exception ignored) {
+        }
         refreshTokenService.revokeToken(refreshToken);
     }
 
     @Override
     @Transactional
     public void logoutAll(UUID userId) {
-
+        try {
+            userRepository.findById(userId).ifPresent(u -> {
+                u.setLastLogoutAt(Instant.now());
+                userRepository.save(u);
+            });
+            var activeSessions = userSessionRepository.findByUserUserIdAndActiveTrue(userId);
+            for (var s : activeSessions) {
+                s.setActive(false);
+                s.setLogoutTime(Instant.now());
+                s.setSessionStatus("TERMINATED");
+                userSessionRepository.save(s);
+            }
+        } catch (Exception ignored) {
+        }
         refreshTokenService.revokeAllUserTokens(userId);
     }
 }

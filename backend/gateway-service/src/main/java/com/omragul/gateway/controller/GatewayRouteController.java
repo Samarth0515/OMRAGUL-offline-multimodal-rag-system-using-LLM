@@ -42,6 +42,7 @@ public class GatewayRouteController {
      */
     @RequestMapping(value = {
             "/api/v1/auth/**",
+            "/api/v1/users",
             "/api/v1/users/**"
     })
     public void routeIdentity(HttpServletRequest request, HttpServletResponse response) throws IOException {
@@ -59,16 +60,29 @@ public class GatewayRouteController {
      * - Knowledge bases (canonical downstream path): /knowledge-bases/**
      */
     @RequestMapping(value = {
+            "/api/v1/documents",
             "/api/v1/documents/**",
+            "/api/v1/conversations",
+            "/api/v1/conversations/**",
+            "/api/v1/categories",
             "/api/v1/categories/**",
+            "/api/v1/document-metadata",
             "/api/v1/document-metadata/**",
+            "/api/v1/document-permissions",
             "/api/v1/document-permissions/**",
+            "/api/v1/document-shares",
             "/api/v1/document-shares/**",
+            "/api/v1/document-tags",
             "/api/v1/document-tags/**",
+            "/api/v1/document-versions",
             "/api/v1/document-versions/**",
+            "/api/v1/folders",
             "/api/v1/folders/**",
+            "/api/v1/folder-permissions",
             "/api/v1/folder-permissions/**",
+            "/api/v1/tags",
             "/api/v1/tags/**",
+            "/knowledge-bases",
             "/knowledge-bases/**"
     })
     public void routeKnowledge(HttpServletRequest request, HttpServletResponse response) throws IOException {
@@ -91,7 +105,10 @@ public class GatewayRouteController {
      * Routes to Processing Service:
      * - Pipeline orchestration & job queries: /api/v1/processing/**
      */
-    @RequestMapping(value = "/api/v1/processing/**")
+    @RequestMapping(value = {
+            "/api/v1/processing",
+            "/api/v1/processing/**"
+    })
     public void routeProcessing(HttpServletRequest request, HttpServletResponse response) throws IOException {
         String targetUrl = gatewayProperties.getServices().getProcessing().getUrl();
         reverseProxyService.forward("processing-service", targetUrl, request.getRequestURI(), request, response);

@@ -107,6 +107,10 @@ public final class DocumentMapper {
                         : null
         );
 
+        response.setApprovalStatus(entity.getApprovalStatus());
+        response.setDocumentType(entity.getDocumentType());
+        response.setRetryCount(entity.getRetryCount());
+
         response.setStatus(
                 entity.getStatus() != null
                         ? entity.getStatus().name()

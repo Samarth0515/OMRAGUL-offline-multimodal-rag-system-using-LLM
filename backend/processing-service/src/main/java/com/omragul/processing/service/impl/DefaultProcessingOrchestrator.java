@@ -182,25 +182,25 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
                 return;
             }
 
-            // STEP 4: EMBEDDING & INDEXING (RAG Service handles vector embedding and indexing internally)
+            // STEP 4: STAGE 1 TEMPORARY CHUNK PERSISTENCE (Awaiting Admin approval before permanent vector store indexing)
             if (!transitionStep(jobId, ProcessingStatus.EMBEDDING_INDEXING, ProcessingStage.INDEXING,
-                    String.format("Generating embeddings and indexing %d chunks", chunks.size()))) {
-                log.info("[Job {}] Job cancelled before indexing; halting pipeline", jobId);
+                    String.format("Staging %d extracted chunks awaiting Admin approval", chunks.size()))) {
+                log.info("[Job {}] Job cancelled before staging; halting pipeline", jobId);
                 return;
             }
 
-            log.info("[Job {}] Step 4: Indexing {} chunks via RAG Service for document {}", jobId, chunks.size(), documentId);
-            int indexedCount = ragServiceClient.indexChunks(documentId, kbId, chunks);
+            log.info("[Job {}] Step 4: Staging {} temporary chunks in Knowledge Service for document {}", jobId, chunks.size(), documentId);
+            knowledgeServiceClient.saveTemporaryChunks(documentId, chunks);
 
             if (isCancelled(jobId)) {
-                log.info("[Job {}] Job cancelled during/after indexing; halting final completion", jobId);
+                log.info("[Job {}] Job cancelled during/after staging; halting final completion", jobId);
                 return;
             }
 
-            // STEP 5: FINALIZATION & STATUS SYNCHRONIZATION
-            knowledgeServiceClient.updateDocumentProcessingStatus(documentId, "COMPLETED");
-            completeJobSuccess(jobId, String.format("Successfully indexed %d chunks", indexedCount));
-            log.info("[Job {}] Pipeline successfully finished for document {}", jobId, documentId);
+            // STEP 5: FINALIZATION & STATUS SYNCHRONIZATION AS PENDING_APPROVAL
+            knowledgeServiceClient.updateDocumentProcessingStatus(documentId, "PENDING_APPROVAL");
+            completeJobSuccess(jobId, String.format("Successfully extracted and staged %d chunks for Admin approval", chunks.size()));
+            log.info("[Job {}] Pipeline successfully finished (staged for Admin approval) for document {}", jobId, documentId);
 
         } catch (PermanentProcessingException e) {
             log.error("[Job {}] Permanent failure (non-retryable): [{}] {}", jobId, e.getErrorCode(), e.getMessage());

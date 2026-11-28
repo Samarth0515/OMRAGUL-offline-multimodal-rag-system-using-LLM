@@ -35,6 +35,8 @@ public interface UserService {
 
     UserResponseDto getUserById(UUID userId);
 
+    java.util.List<UserResponseDto> getAllUsers(String search, String role, String status);
+
     UserResponseDto getUserByUsername(String username);
 
     UserResponseDto getUserByEmail(String email);

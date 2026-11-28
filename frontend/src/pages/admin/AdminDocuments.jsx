@@ -339,7 +339,7 @@ export default function AdminDocuments() {
                 </div>
                 <div style={detailRow}>
                   <span style={{ color: '#94a3b8' }}>Storage Path:</span>
-                  <code style={{ color: '#94a3b8', fontSize: 11 }}>{selectedDoc.storagePath || 'minio://omnirag-corpus/...'}</code>
+                  <code style={{ color: '#94a3b8', fontSize: 11 }}>{selectedDoc.storagePath || 'minio://omragul-corpus/...'}</code>
                 </div>
                 <div style={detailRow}>
                   <span style={{ color: '#94a3b8' }}>MIME Type:</span>

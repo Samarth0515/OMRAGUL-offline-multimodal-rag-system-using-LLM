@@ -85,5 +85,31 @@ class VectorStore:
 
         return results
 
+    def delete_by_document_id(self, document_id: str) -> int:
+        if not document_id or not self.documents:
+            return 0
+
+        doc_id_str = str(document_id).strip()
+        indices_to_remove = [
+            i for i, doc in enumerate(self.documents)
+            if str(doc.get("document_id") or doc.get("documentId") or "").strip() == doc_id_str
+        ]
+
+        if not indices_to_remove:
+            return 0
+
+        remove_arr = np.array(indices_to_remove, dtype="int64")
+        self.index.remove_ids(remove_arr)
+
+        remove_set = set(indices_to_remove)
+        self.documents = [doc for i, doc in enumerate(self.documents) if i not in remove_set]
+        self._save()
+        return len(indices_to_remove)
+
+    def clear(self):
+        self.index = faiss.IndexFlatIP(self.dimension)
+        self.documents = []
+        self._save()
+
     def count(self) -> int:
         return self.index.ntotal

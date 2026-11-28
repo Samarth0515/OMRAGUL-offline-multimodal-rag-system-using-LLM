@@ -72,6 +72,15 @@ public class Document {
     @Column(name = "current_version", nullable = false)
     private Integer currentVersion = 1;
 
+    @Column(name = "document_type", length = 50)
+    private String documentType;
+
+    @Column(name = "approval_status", length = 30)
+    private String approvalStatus = "PENDING_APPROVAL";
+
+    @Column(name = "retry_count")
+    private Integer retryCount = 0;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "processing_status", length = 30, nullable = false)
     private ProcessingStatus processingStatus = ProcessingStatus.PENDING;
@@ -99,8 +108,12 @@ public class Document {
     private Integer version = 1;
 
     public enum ProcessingStatus {
+        UPLOADED,
         PENDING,
         PROCESSING,
+        PENDING_APPROVAL,
+        APPROVED,
+        REJECTED,
         COMPLETED,
         FAILED
     }
@@ -288,5 +301,29 @@ public class Document {
 
     public void setVersion(Integer version) {
         this.version = version;
+    }
+
+    public String getDocumentType() {
+        return documentType;
+    }
+
+    public void setDocumentType(String documentType) {
+        this.documentType = documentType;
+    }
+
+    public String getApprovalStatus() {
+        return approvalStatus;
+    }
+
+    public void setApprovalStatus(String approvalStatus) {
+        this.approvalStatus = approvalStatus;
+    }
+
+    public Integer getRetryCount() {
+        return retryCount;
+    }
+
+    public void setRetryCount(Integer retryCount) {
+        this.retryCount = retryCount;
     }
 }

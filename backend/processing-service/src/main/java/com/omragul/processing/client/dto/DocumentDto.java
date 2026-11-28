@@ -60,5 +60,11 @@ public class DocumentDto {
     @JsonAlias({"processingStatus", "processing_status"})
     private String processingStatus;
 
+    @JsonAlias({"documentType", "document_type"})
+    private String documentType;
+
+    @JsonAlias({"approvalStatus", "approval_status"})
+    private String approvalStatus;
+
     private String status;
 }

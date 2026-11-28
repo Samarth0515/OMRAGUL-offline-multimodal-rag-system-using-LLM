@@ -11,13 +11,18 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.net.URLConnection;
@@ -26,7 +31,9 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -38,9 +45,26 @@ import java.util.UUID;
 public class DocumentController {
 
     private final DocumentService documentService;
+    private final com.omragul.knowledge.repository.DocumentRepository documentRepository;
+    private final com.omragul.knowledge.repository.TemporaryDocumentChunkRepository tempChunkRepository;
+    private final com.omragul.knowledge.repository.DocumentApprovalAuditRepository approvalAuditRepository;
+    private final com.omragul.knowledge.client.RagServiceClient ragServiceClient;
+    private final com.omragul.knowledge.repository.KnowledgeBaseRepository knowledgeBaseRepository;
 
-    public DocumentController(DocumentService documentService) {
+    public DocumentController(
+            DocumentService documentService,
+            com.omragul.knowledge.repository.DocumentRepository documentRepository,
+            com.omragul.knowledge.repository.TemporaryDocumentChunkRepository tempChunkRepository,
+            com.omragul.knowledge.repository.DocumentApprovalAuditRepository approvalAuditRepository,
+            com.omragul.knowledge.client.RagServiceClient ragServiceClient,
+            com.omragul.knowledge.repository.KnowledgeBaseRepository knowledgeBaseRepository
+    ) {
         this.documentService = documentService;
+        this.documentRepository = documentRepository;
+        this.tempChunkRepository = tempChunkRepository;
+        this.approvalAuditRepository = approvalAuditRepository;
+        this.ragServiceClient = ragServiceClient;
+        this.knowledgeBaseRepository = knowledgeBaseRepository;
     }
 
     // =========================================================
@@ -83,14 +107,26 @@ public class DocumentController {
     })
     public ResponseEntity<DocumentResponse> upload(
             @RequestParam("file") MultipartFile file,
-            @RequestParam("knowledgeBaseId") UUID knowledgeBaseId,
+            @RequestParam(value = "knowledgeBaseId", required = false) UUID knowledgeBaseId,
             @RequestParam(value = "name", required = false) String name,
             @RequestParam(value = "folderId", required = false) UUID folderId,
             @RequestParam(value = "categoryId", required = false) UUID categoryId,
-            @RequestParam(value = "ownerId", required = false) UUID ownerId
+            @RequestParam(value = "ownerId", required = false) UUID ownerId,
+            HttpServletRequest request
     ) throws IOException, NoSuchAlgorithmException {
         if (file.isEmpty()) {
             return ResponseEntity.badRequest().build();
+        }
+
+        // Resolve knowledgeBaseId fallback if not supplied
+        UUID resolvedKbId = knowledgeBaseId;
+        if (resolvedKbId == null) {
+            var kbs = knowledgeBaseRepository.findAll();
+            if (!kbs.isEmpty()) {
+                resolvedKbId = kbs.get(0).getId();
+            } else {
+                resolvedKbId = UUID.fromString("d044a7f0-37a0-4a6e-a67c-074e200f8180");
+            }
         }
 
         String originalFilename = file.getOriginalFilename();
@@ -115,6 +151,20 @@ public class DocumentController {
             }
         }
 
+        // Determine modality document_type
+        String docType = "TEXT";
+        String lowerMime = mimeType.toLowerCase();
+        String lowerExt = ext.toLowerCase();
+        if (lowerMime.startsWith("audio/") || List.of("mp3", "wav", "flac", "ogg", "m4a").contains(lowerExt)) {
+            docType = "AUDIO";
+        } else if (lowerMime.startsWith("image/") || List.of("png", "jpg", "jpeg", "webp", "bmp", "gif").contains(lowerExt)) {
+            docType = "IMAGE";
+        } else if (lowerMime.startsWith("video/") || List.of("mp4", "mov", "avi", "mkv", "webm").contains(lowerExt)) {
+            docType = "VIDEO";
+        } else {
+            docType = "TEXT";
+        }
+
         byte[] bytes = file.getBytes();
         long size = bytes.length;
 
@@ -129,16 +179,30 @@ public class DocumentController {
         }
         String checksum = hexString.toString();
 
-        // Target directory: storage/corpus/{knowledgeBaseId}
-        Path targetDir = Paths.get("storage", "corpus", knowledgeBaseId.toString());
+        // Target directory: storage/corpus/{resolvedKbId}
+        Path targetDir = Paths.get("storage", "corpus", resolvedKbId.toString());
         Files.createDirectories(targetDir);
 
         String storedFilename = UUID.randomUUID() + "_" + originalFilename.replaceAll("\\s+", "_");
         Path targetPath = targetDir.resolve(storedFilename);
         Files.write(targetPath, bytes);
 
+        // Resolve ownerId
+        UUID resolvedOwnerId = ownerId;
+        if (resolvedOwnerId == null && request != null) {
+            String xUserId = request.getHeader("X-User-Id");
+            if (xUserId != null && !xUserId.isBlank()) {
+                try {
+                    resolvedOwnerId = UUID.fromString(xUserId.trim());
+                } catch (IllegalArgumentException ignored) {}
+            }
+        }
+        if (resolvedOwnerId == null) {
+            resolvedOwnerId = UUID.fromString("71d7427c-bc80-46d9-a3fb-e5ee7d21f915");
+        }
+
         Document doc = new Document();
-        doc.setKnowledgeBaseId(knowledgeBaseId);
+        doc.setKnowledgeBaseId(resolvedKbId);
         doc.setFolderId(folderId);
         doc.setCategoryId(categoryId);
         doc.setName(name);
@@ -147,9 +211,13 @@ public class DocumentController {
         doc.setStoragePath(targetPath.toAbsolutePath().toString());
         doc.setFileExtension(ext);
         doc.setMimeType(mimeType);
+        doc.setDocumentType(docType);
         doc.setFileSizeBytes(size);
         doc.setChecksum(checksum);
-        doc.setOwnerId(ownerId != null ? ownerId : UUID.fromString("71d7427c-bc80-46d9-a3fb-e5ee7d21f915"));
+        doc.setOwnerId(resolvedOwnerId);
+        doc.setApprovalStatus("PENDING_APPROVAL");
+        doc.setProcessingStatus(Document.ProcessingStatus.UPLOADED);
+        doc.setRetryCount(0);
 
         Document created = documentService.create(doc);
         return ResponseEntity.ok(DocumentMapper.toResponse(created));
@@ -541,11 +609,263 @@ public class DocumentController {
     public ResponseEntity<DocumentResponse> delete(
             @PathVariable UUID id
     ) {
+        tempChunkRepository.deleteByDocumentId(id);
+        ragServiceClient.deleteChunks(id);
         Document deleted =
                 documentService.softDelete(id);
 
         return ResponseEntity.ok(
                 DocumentMapper.toResponse(deleted)
         );
+    }
+
+    // =========================================================
+    // GET ALL / FILTERED DOCUMENTS
+    // =========================================================
+
+    @GetMapping
+    @Operation(
+            summary = "Get all documents with filters",
+            description = "Retrieves documents filtered by owner, document type, approval status, processing status, or search term"
+    )
+    public ResponseEntity<List<DocumentResponse>> getAllDocuments(
+            @RequestParam(value = "ownerId", required = false) UUID ownerId,
+            @RequestParam(value = "documentType", required = false) String documentType,
+            @RequestParam(value = "approvalStatus", required = false) String approvalStatus,
+            @RequestParam(value = "processingStatus", required = false) String processingStatus,
+            @RequestParam(value = "search", required = false) String search,
+            HttpServletRequest request
+    ) {
+        List<Document> all = documentRepository.findAll();
+        List<DocumentResponse> filtered = all.stream()
+                .filter(d -> d.getStatus() != Document.Status.DELETED)
+                .filter(d -> {
+                    if (ownerId == null) return true;
+                    return ownerId.equals(d.getOwnerId());
+                })
+                .filter(d -> {
+                    if (documentType == null || documentType.isBlank() || "ALL".equalsIgnoreCase(documentType)) return true;
+                    return d.getDocumentType() != null && d.getDocumentType().equalsIgnoreCase(documentType);
+                })
+                .filter(d -> {
+                    if (approvalStatus == null || approvalStatus.isBlank() || "ALL".equalsIgnoreCase(approvalStatus)) return true;
+                    return d.getApprovalStatus() != null && d.getApprovalStatus().equalsIgnoreCase(approvalStatus);
+                })
+                .filter(d -> {
+                    if (processingStatus == null || processingStatus.isBlank() || "ALL".equalsIgnoreCase(processingStatus)) return true;
+                    return d.getProcessingStatus() != null && d.getProcessingStatus().name().equalsIgnoreCase(processingStatus);
+                })
+                .filter(d -> {
+                    if (search == null || search.isBlank()) return true;
+                    String s = search.trim().toLowerCase();
+                    boolean mName = d.getName() != null && d.getName().toLowerCase().contains(s);
+                    boolean mOrig = d.getOriginalFilename() != null && d.getOriginalFilename().toLowerCase().contains(s);
+                    boolean mId = d.getId() != null && d.getId().toString().toLowerCase().contains(s);
+                    return mName || mOrig || mId;
+                })
+                .sorted((a, b) -> {
+                    if (a.getCreatedAt() != null && b.getCreatedAt() != null) {
+                        return b.getCreatedAt().compareTo(a.getCreatedAt());
+                    }
+                    return 0;
+                })
+                .map(DocumentMapper::toResponse)
+                .toList();
+
+        return ResponseEntity.ok(filtered);
+    }
+
+    // =========================================================
+    // TEMPORARY CHUNKS (STAGE 1 UNAPPROVED INGESTION)
+    // =========================================================
+
+    @Transactional
+    @PostMapping("/{id}/temporary-chunks")
+    @Operation(summary = "Save temporary chunks for document", description = "Saves extracted chunks in temporary staging awaiting Admin approval")
+    public ResponseEntity<Map<String, Object>> saveTemporaryChunks(
+            @PathVariable UUID id,
+            @RequestBody List<String> chunks
+    ) {
+        Document doc = documentService.getById(id);
+        tempChunkRepository.deleteByDocumentId(id);
+        ragServiceClient.deleteChunks(id);
+        List<com.omragul.knowledge.entity.TemporaryDocumentChunk> toSave = new ArrayList<>();
+        if (chunks != null) {
+            for (int i = 0; i < chunks.size(); i++) {
+                toSave.add(com.omragul.knowledge.entity.TemporaryDocumentChunk.builder()
+                        .documentId(id)
+                        .chunkIndex(i)
+                        .chunkText(chunks.get(i))
+                        .build());
+            }
+        }
+        tempChunkRepository.saveAll(toSave);
+        doc.setApprovalStatus("PENDING_APPROVAL");
+        doc.setProcessingStatus(Document.ProcessingStatus.PENDING_APPROVAL);
+        documentService.update(id, doc);
+
+        return ResponseEntity.ok(Map.of("saved", toSave.size(), "documentId", id));
+    }
+
+    @GetMapping("/{id}/temporary-chunks")
+    @Operation(summary = "Get temporary chunks for document", description = "Retrieves temporary extracted chunks awaiting approval")
+    public ResponseEntity<List<String>> getTemporaryChunks(@PathVariable UUID id) {
+        var chunks = tempChunkRepository.findByDocumentIdOrderByChunkIndexAsc(id);
+        return ResponseEntity.ok(chunks.stream().map(com.omragul.knowledge.entity.TemporaryDocumentChunk::getChunkText).toList());
+    }
+
+    // =========================================================
+    // ADMIN APPROVAL WORKFLOW (STAGE 2 & STAGE 3)
+    // =========================================================
+
+    @Transactional
+    @PostMapping("/{id}/approve")
+    @Operation(summary = "Admin approve document", description = "Approves a document, inserts embeddings into permanent vector store, records approval audit")
+    public ResponseEntity<DocumentResponse> approveDocument(
+            @PathVariable UUID id,
+            HttpServletRequest request
+    ) {
+        validateAdminAuthority(request);
+
+        Document doc = documentService.getById(id);
+        if ("APPROVED".equalsIgnoreCase(doc.getApprovalStatus())) {
+            return ResponseEntity.ok(DocumentMapper.toResponse(doc));
+        }
+
+        // Retrieve temporary chunks
+        var tempChunks = tempChunkRepository.findByDocumentIdOrderByChunkIndexAsc(id);
+        List<String> chunkTexts = tempChunks.stream().map(com.omragul.knowledge.entity.TemporaryDocumentChunk::getChunkText).toList();
+
+        if (!chunkTexts.isEmpty()) {
+            // Insert into permanent vector database
+            ragServiceClient.indexChunks(id, doc.getKnowledgeBaseId(), chunkTexts);
+        }
+
+        UUID adminId = resolveUserId(request);
+        doc.setApprovalStatus("APPROVED");
+        doc.setProcessingStatus(Document.ProcessingStatus.COMPLETED);
+        Document updated = documentService.update(id, doc);
+
+        // Record audit
+        com.omragul.knowledge.entity.DocumentApprovalAudit audit = com.omragul.knowledge.entity.DocumentApprovalAudit.builder()
+                .documentId(id)
+                .adminId(adminId)
+                .decision("APPROVED")
+                .decisionTimestamp(java.time.Instant.now())
+                .build();
+        approvalAuditRepository.save(audit);
+
+        return ResponseEntity.ok(DocumentMapper.toResponse(updated));
+    }
+
+    @Transactional
+    @PostMapping("/{id}/reject")
+    @Operation(summary = "Admin reject document", description = "Rejects document, removes temporary chunks, records rejection audit")
+    public ResponseEntity<DocumentResponse> rejectDocument(
+            @PathVariable UUID id,
+            @RequestBody(required = false) Map<String, String> body,
+            HttpServletRequest request
+    ) {
+        validateAdminAuthority(request);
+
+        Document doc = documentService.getById(id);
+        tempChunkRepository.deleteByDocumentId(id);
+        ragServiceClient.deleteChunks(id);
+
+        String reason = (body != null && body.containsKey("reason"))
+                ? body.get("reason")
+                : (body != null && body.containsKey("rejectionReason") ? body.get("rejectionReason") : "Rejected by Administrator");
+
+        UUID adminId = resolveUserId(request);
+        doc.setApprovalStatus("REJECTED");
+        doc.setProcessingStatus(Document.ProcessingStatus.FAILED);
+        Document updated = documentService.update(id, doc);
+
+        // Record audit
+        com.omragul.knowledge.entity.DocumentApprovalAudit audit = com.omragul.knowledge.entity.DocumentApprovalAudit.builder()
+                .documentId(id)
+                .adminId(adminId)
+                .decision("REJECTED")
+                .rejectionReason(reason)
+                .decisionTimestamp(java.time.Instant.now())
+                .build();
+        approvalAuditRepository.save(audit);
+
+        return ResponseEntity.ok(DocumentMapper.toResponse(updated));
+    }
+
+    @GetMapping("/approvals/audit")
+    @Operation(summary = "Get document approval audit logs", description = "Retrieves all document approval/rejection audit entries")
+    public ResponseEntity<List<com.omragul.knowledge.entity.DocumentApprovalAudit>> getApprovalAudits() {
+        return ResponseEntity.ok(approvalAuditRepository.findAllByOrderByDecisionTimestampDesc());
+    }
+
+    // =========================================================
+    // SECURE FILE VIEWING / STREAMING (ISSUE 9)
+    // =========================================================
+
+    @GetMapping("/{id}/file")
+    @Operation(summary = "Stream / view document file", description = "Securely streams original document file with authorization check")
+    public ResponseEntity<?> getDocumentFile(
+            @PathVariable UUID id,
+            HttpServletRequest request
+    ) throws IOException {
+        Document doc = documentService.getById(id);
+        validateFileAccessAuthority(doc, request);
+
+        Path filePath = Paths.get(doc.getStoragePath());
+        if (!Files.exists(filePath)) {
+            return ResponseEntity.notFound().build();
+        }
+
+        byte[] bytes = Files.readAllBytes(filePath);
+        String contentType = doc.getMimeType() != null && !doc.getMimeType().isBlank()
+                ? doc.getMimeType()
+                : "application/octet-stream";
+
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + doc.getOriginalFilename() + "\"")
+                .contentType(MediaType.parseMediaType(contentType))
+                .body(bytes);
+    }
+
+    // =========================================================
+    // SECURITY & USER RESOLUTION HELPERS
+    // =========================================================
+
+    private void validateAdminAuthority(HttpServletRequest request) {
+        String rolesHeader = request.getHeader("X-User-Roles");
+        if (rolesHeader != null && rolesHeader.toUpperCase().contains("ADMIN")) {
+            return;
+        }
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized: Admin authority required to approve or reject documents");
+    }
+
+    private void validateFileAccessAuthority(Document doc, HttpServletRequest request) {
+        String rolesHeader = request.getHeader("X-User-Roles");
+        if (rolesHeader != null && (rolesHeader.toUpperCase().contains("ADMIN") || rolesHeader.toUpperCase().contains("CONTROLLER"))) {
+            return;
+        }
+        UUID userId = resolveUserIdQuietly(request);
+        if (userId != null && userId.equals(doc.getOwnerId())) {
+            return;
+        }
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to access this document file");
+    }
+
+    private UUID resolveUserId(HttpServletRequest request) {
+        String xUserId = request.getHeader("X-User-Id");
+        if (xUserId != null && !xUserId.isBlank()) {
+            try { return UUID.fromString(xUserId.trim()); } catch (IllegalArgumentException ignored) {}
+        }
+        return UUID.fromString("71d7427c-bc80-46d9-a3fb-e5ee7d21f915");
+    }
+
+    private UUID resolveUserIdQuietly(HttpServletRequest request) {
+        String xUserId = request.getHeader("X-User-Id");
+        if (xUserId != null && !xUserId.isBlank()) {
+            try { return UUID.fromString(xUserId.trim()); } catch (IllegalArgumentException ignored) {}
+        }
+        return null;
     }
 }

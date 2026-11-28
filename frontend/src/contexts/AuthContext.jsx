@@ -40,9 +40,22 @@ export function normalizeRoles(rolesInput) {
 
 /**
  * Derives the active workspace role strictly from verified backend JWT claims or user entity.
- * Priority order: ADMIN > CONTROLLER > USER.
+ * Priority given to explicitly selected role / token claim, then fallback to normalized roles.
  */
-function resolveRole(claims, userObject) {
+function resolveRole(claims, userObject, explicitRole) {
+  if (explicitRole) {
+    const norm = String(explicitRole).toUpperCase().replace(/^ROLE_/, '');
+    if (norm === 'ADMIN') return 'admin';
+    if (norm === 'CONTROLLER') return 'controller';
+    if (norm === 'USER') return 'user';
+  }
+  const claimRole = claims?.selected_role || claims?.selectedRole;
+  if (claimRole) {
+    const norm = String(claimRole).toUpperCase().replace(/^ROLE_/, '');
+    if (norm === 'ADMIN') return 'admin';
+    if (norm === 'CONTROLLER') return 'controller';
+    if (norm === 'USER') return 'user';
+  }
   const rolesList = claims?.roles || userObject?.roles || [];
   const normalized = normalizeRoles(rolesList);
 
@@ -55,8 +68,9 @@ function resolveRole(claims, userObject) {
 
 function getInitialAuthState() {
   try {
-    const storedToken = localStorage.getItem('omnirag_access_token');
-    const storedUser = localStorage.getItem('omnirag_user');
+    const storedToken = localStorage.getItem('omragul_access_token') || localStorage.getItem('omnirag_access_token');
+    const storedUser = localStorage.getItem('omragul_user') || localStorage.getItem('omnirag_user');
+    const storedSelectedRole = localStorage.getItem('omragul_selected_role') || localStorage.getItem('omragul_role');
 
     if (storedToken) {
       const claims = parseJwt(storedToken);
@@ -64,7 +78,7 @@ function getInitialAuthState() {
 
       if (!isExpired) {
         const parsedUser = storedUser ? JSON.parse(storedUser) : null;
-        const resolvedRole = resolveRole(claims, parsedUser);
+        const resolvedRole = resolveRole(claims, parsedUser, storedSelectedRole);
         const permissions = Array.isArray(claims?.permissions) ? claims.permissions : [];
 
         return {
@@ -75,6 +89,11 @@ function getInitialAuthState() {
         };
       }
       // Expired token: clear storage
+      localStorage.removeItem('omragul_access_token');
+      localStorage.removeItem('omragul_refresh_token');
+      localStorage.removeItem('omragul_user');
+      localStorage.removeItem('omragul_role');
+      localStorage.removeItem('omragul_selected_role');
       localStorage.removeItem('omnirag_access_token');
       localStorage.removeItem('omnirag_refresh_token');
       localStorage.removeItem('omnirag_user');
@@ -105,8 +124,12 @@ export function AuthProvider({ children }) {
       setAuthError('Your session has expired. Please sign in again.');
     };
 
+    window.addEventListener('omragul:auth_logout', handleForceLogout);
     window.addEventListener('omnirag:auth_logout', handleForceLogout);
-    return () => window.removeEventListener('omnirag:auth_logout', handleForceLogout);
+    return () => {
+      window.removeEventListener('omragul:auth_logout', handleForceLogout);
+      window.removeEventListener('omnirag:auth_logout', handleForceLogout);
+    };
   }, []);
 
   const login = useCallback(async (credentials) => {
@@ -116,6 +139,7 @@ export function AuthProvider({ children }) {
       const data = await authApi.login({
         identifier: credentials.identifier || credentials.email || credentials.username,
         password: credentials.password,
+        selectedRole: credentials.selectedRole,
       });
 
       const token = data.accessToken || data.access_token;
@@ -127,16 +151,21 @@ export function AuthProvider({ children }) {
       }
 
       const claims = parseJwt(token);
-      const determinedRole = resolveRole(claims, userData);
+      const determinedRole = resolveRole(claims, userData, credentials.selectedRole);
       const tokenPermissions = Array.isArray(claims?.permissions) ? claims.permissions : [];
 
+      localStorage.setItem('omragul_access_token', token);
       localStorage.setItem('omnirag_access_token', token);
       if (refreshToken) {
+        localStorage.setItem('omragul_refresh_token', refreshToken);
         localStorage.setItem('omnirag_refresh_token', refreshToken);
       }
       if (userData) {
+        localStorage.setItem('omragul_user', JSON.stringify(userData));
         localStorage.setItem('omnirag_user', JSON.stringify(userData));
       }
+      localStorage.setItem('omragul_role', determinedRole);
+      localStorage.setItem('omragul_selected_role', determinedRole);
       localStorage.setItem('omnirag_role', determinedRole);
 
       setAccessToken(token);
@@ -170,7 +199,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const logout = useCallback(async () => {
-    const refreshToken = localStorage.getItem('omnirag_refresh_token');
+    const refreshToken = localStorage.getItem('omragul_refresh_token') || localStorage.getItem('omnirag_refresh_token');
     if (refreshToken) {
       try {
         await authApi.logout(refreshToken);
@@ -179,16 +208,40 @@ export function AuthProvider({ children }) {
       }
     }
 
+    // Clear all auth items from localStorage
+    localStorage.removeItem('omragul_access_token');
+    localStorage.removeItem('omragul_refresh_token');
+    localStorage.removeItem('omragul_user');
+    localStorage.removeItem('omragul_role');
+    localStorage.removeItem('omragul_selected_role');
+
     localStorage.removeItem('omnirag_access_token');
     localStorage.removeItem('omnirag_refresh_token');
     localStorage.removeItem('omnirag_user');
     localStorage.removeItem('omnirag_role');
+    localStorage.removeItem('omnirag_active_chat_session');
+    localStorage.removeItem('omnirag_chat_history_archive');
+
+    // Clear user cached items
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith('omragul_') || k.startsWith('omnirag_'))) {
+          localStorage.removeItem(k);
+        }
+      }
+    } catch {
+      // Storage iteration safety
+    }
 
     setAccessToken(null);
     setUser(null);
     setRole('user');
     setPermissions([]);
     setAuthError(null);
+
+    window.dispatchEvent(new CustomEvent('omragul:auth_logout'));
+    window.dispatchEvent(new CustomEvent('omnirag:auth_logout'));
   }, []);
 
   const hasPermission = useCallback((permissionName) => {

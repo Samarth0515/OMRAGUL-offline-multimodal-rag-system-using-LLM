@@ -1,48 +1,58 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   FileText, Database, MessageSquare, Zap,
-  HardDrive, Activity, Users, RefreshCw, AlertCircle, ShieldCheck
+  HardDrive, Activity, Users, RefreshCw, AlertCircle, ShieldCheck, Clock, CheckCircle2
 } from 'lucide-react';
 import { analyticsApi } from '../../api/services/analyticsApi';
+import { documentApi } from '../../api/services/documentApi';
+import { userApi } from '../../api/services/userApi';
 import { extractErrorMessage } from '../../api/client';
 
 export default function AdminDashboard() {
   const navigate = useNavigate();
   const [dashboard, setDashboard] = useState(null);
+  const [realUsers, setRealUsers] = useState([]);
+  const [realDocs, setRealDocs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [lastSynced, setLastSynced] = useState(new Date());
 
-  const handleRefresh = async () => {
-    setLoading(true);
+  const handleRefresh = useCallback(async (isManual = false) => {
+    if (isManual) setLoading(true);
     setError(null);
     try {
-      const data = await analyticsApi.getDashboard();
-      setDashboard(data);
+      const [dashRes, docsRes, usersRes] = await Promise.allSettled([
+        analyticsApi.getDashboard(),
+        documentApi.getAllDocuments({}),
+        userApi.getUsers({}),
+      ]);
+
+      if (dashRes.status === 'fulfilled') {
+        setDashboard(dashRes.value);
+      }
+      if (docsRes.status === 'fulfilled' && Array.isArray(docsRes.value)) {
+        setRealDocs(docsRes.value);
+      }
+      if (usersRes.status === 'fulfilled' && Array.isArray(usersRes.value)) {
+        setRealUsers(usersRes.value);
+      }
+      setLastSynced(new Date());
     } catch (err) {
       setError(extractErrorMessage(err));
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    let ignore = false;
-    analyticsApi.getDashboard()
-      .then((data) => {
-        if (!ignore) setDashboard(data);
-      })
-      .catch((err) => {
-        if (!ignore) setError(extractErrorMessage(err));
-      })
-      .finally(() => {
-        if (!ignore) setLoading(false);
-      });
-
-    return () => {
-      ignore = true;
-    };
-  }, []);
+    handleRefresh(true);
+    // Real-time synchronization interval (every 8 seconds)
+    const timer = setInterval(() => {
+      handleRefresh(false);
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [handleRefresh]);
 
   const docs = dashboard?.documents;
   const queries = dashboard?.queries;
@@ -53,8 +63,13 @@ export default function AdminDashboard() {
   const totalTokens = usage?.totalTokens ?? usage?.total_tokens ?? 0;
   const distinctModels = usage?.distinctModels ?? usage?.distinct_models ?? 1;
   const avgDurationMs = queries?.avgDurationMs ?? queries?.avg_duration_ms;
-  const activeUsers = users?.activeUsers ?? users?.active_users ?? 0;
-  const newRegistrations = users?.newRegistrations ?? users?.new_registrations ?? 0;
+
+  // Direct database-backed statistics
+  const totalUserCount = realUsers.length > 0 ? realUsers.length : (users?.activeUsers ?? 0);
+  const totalDocCount = realDocs.length > 0 ? realDocs.length : (docs?.total ?? 0);
+  const pendingApprovalsCount = realDocs.filter((d) => d.approvalStatus === 'PENDING_APPROVAL').length;
+  const approvedDocsCount = realDocs.filter((d) => d.approvalStatus === 'APPROVED').length;
+  const failedDocsCount = realDocs.filter((d) => d.processingStatus === 'FAILED' || d.approvalStatus === 'REJECTED').length;
 
   return (
     <div style={wrap}>
@@ -70,6 +85,9 @@ export default function AdminDashboard() {
         </div>
 
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <span style={{ fontSize: 11, color: '#64748b' }}>
+            Auto-synced: {lastSynced.toLocaleTimeString()}
+          </span>
           <span style={{
             fontSize: 11, padding: '4px 10px', borderRadius: 99, fontWeight: 700,
             background: dataStatus === 'AVAILABLE' ? 'rgba(16,185,129,0.15)' : 'rgba(251,191,36,0.15)',
@@ -79,7 +97,7 @@ export default function AdminDashboard() {
           </span>
 
           <button
-            onClick={handleRefresh}
+            onClick={() => handleRefresh(true)}
             style={refreshBtn}
             disabled={loading}
           >
@@ -100,11 +118,19 @@ export default function AdminDashboard() {
       <div style={grid5}>
         <StatCard
           label="Total Documents"
-          value={loading ? '...' : docs ? docs.total.toLocaleString() : '0'}
-          change={docs ? `${docs.processed} processed · ${docs.pending || 0} pending` : 'Corpus indexed'}
+          value={loading ? '...' : totalDocCount.toLocaleString()}
+          change={`${approvedDocsCount} approved · ${pendingApprovalsCount} pending`}
           icon={FileText}
           color="#6366f1"
-          onClick={() => navigate('/admin/documents')}
+          onClick={() => navigate('/admin/evidence')}
+        />
+        <StatCard
+          label="Pending Approvals"
+          value={loading ? '...' : pendingApprovalsCount.toLocaleString()}
+          change="Requires Administrator review"
+          icon={Clock}
+          color="#f59e0b"
+          onClick={() => navigate('/admin/approval')}
         />
         <StatCard
           label="Total Tokens Ingested"
@@ -123,17 +149,9 @@ export default function AdminDashboard() {
           onClick={() => navigate('/admin/analytics')}
         />
         <StatCard
-          label="Avg RAG Latency"
-          value={loading ? '...' : avgDurationMs ? `${Math.round(avgDurationMs)} ms` : '0 ms'}
-          change="Sub-50ms HNSW index"
-          icon={Zap}
-          color="#f59e0b"
-          onClick={() => navigate('/admin/analytics')}
-        />
-        <StatCard
           label="Registered Users"
-          value={loading ? '...' : users ? activeUsers.toLocaleString() : '0'}
-          change={users ? `${newRegistrations} new registrations` : 'Identity store'}
+          value={loading ? '...' : totalUserCount.toLocaleString()}
+          change={`${realUsers.filter(u => !u.accountLocked).length} active · ${realUsers.filter(u => u.accountLocked).length} locked`}
           icon={Users}
           color="#10b981"
           onClick={() => navigate('/admin/users')}

@@ -2,6 +2,64 @@ import { apiClient } from '../client';
 
 export const documentApi = {
   /**
+   * Get all documents with optional filters
+   * @param {Object} params { search, ownerId, documentType, approvalStatus, processingStatus }
+   */
+  async getAllDocuments(params = {}) {
+    const response = await apiClient.get('/api/v1/documents', { params });
+    return response.data;
+  },
+
+  /**
+   * Approve document (Admin only)
+   * @param {string} id UUID
+   */
+  async approveDocument(id) {
+    const response = await apiClient.post(`/api/v1/documents/${id}/approve`);
+    return response.data;
+  },
+
+  /**
+   * Reject document (Admin only)
+   * @param {string} id UUID
+   * @param {string} reason
+   */
+  async rejectDocument(id, reason = '') {
+    const response = await apiClient.post(`/api/v1/documents/${id}/reject`, { reason });
+    return response.data;
+  },
+
+  /**
+   * Get approval audits (Admin only)
+   */
+  async getApprovalAudits() {
+    const response = await apiClient.get('/api/v1/documents/approvals/audit');
+    return response.data;
+  },
+
+  /**
+   * Fetch document raw file blob for preview/download
+   * @param {string} id UUID
+   */
+  async fetchDocumentBlob(id) {
+    const response = await apiClient.get(`/api/v1/documents/${id}/file`, {
+      responseType: 'blob',
+    });
+    return response;
+  },
+
+  /**
+   * Get relative API URL for document file
+   * @param {string} id UUID
+   */
+  getDocumentFileUrl(id) {
+    const token = localStorage.getItem('omragul_access_token') || localStorage.getItem('omnirag_access_token');
+    const tokenParam = token ? `?token=${encodeURIComponent(token)}` : '';
+    const base = import.meta.env.VITE_API_GATEWAY_URL || 'http://localhost:8080';
+    return `${base}/api/v1/documents/${id}/file${tokenParam}`;
+  },
+
+  /**
    * Upload file and register document in Knowledge Service
    * @param {FormData} formData
    */

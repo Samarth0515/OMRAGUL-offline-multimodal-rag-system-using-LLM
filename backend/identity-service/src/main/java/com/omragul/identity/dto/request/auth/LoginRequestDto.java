@@ -15,4 +15,6 @@ public class LoginRequestDto {
 
     @NotBlank(message = "Password is required")
     private String password;
+
+    private String selectedRole;
 }

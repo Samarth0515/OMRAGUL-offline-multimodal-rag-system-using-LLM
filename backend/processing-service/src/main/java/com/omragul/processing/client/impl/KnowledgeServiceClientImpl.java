@@ -90,4 +90,21 @@ public class KnowledgeServiceClientImpl implements KnowledgeServiceClient {
             // We log but don't fail the primary job if synchronization hits a transient issue
         }
     }
+
+    @Override
+    public void saveTemporaryChunks(UUID documentId, java.util.List<String> chunks) {
+        log.info("Staging {} temporary chunks in Knowledge Service for document {}", chunks.size(), documentId);
+        try {
+            restClient.post()
+                    .uri("/api/v1/documents/{id}/temporary-chunks", documentId)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .body(chunks)
+                    .retrieve()
+                    .toBodilessEntity();
+            log.info("Successfully saved temporary chunks for document {}", documentId);
+        } catch (Exception e) {
+            log.error("Failed to save temporary chunks in Knowledge Service for document {}: {}", documentId, e.getMessage());
+            throw new DownstreamServiceException("knowledge-service", "Failed to save temporary chunks", e);
+        }
+    }
 }

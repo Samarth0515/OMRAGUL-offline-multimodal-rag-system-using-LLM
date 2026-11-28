@@ -93,13 +93,13 @@ class DefaultProcessingOrchestratorTest {
         when(knowledgeServiceClient.getDocument(docId)).thenReturn(Optional.of(docDto));
         when(multimodalServiceClient.extractText(docDto)).thenReturn("Sample extracted document text");
         when(multimodalServiceClient.createChunks("Sample extracted document text")).thenReturn(List.of("Chunk 1", "Chunk 2"));
-        when(ragServiceClient.indexChunks(eq(docId), eq(kbId), any())).thenReturn(2);
 
         orchestrator.processJobPipeline(jobId);
 
         // Verify status sync with Knowledge Service
         verify(knowledgeServiceClient, times(1)).updateDocumentProcessingStatus(docId, "PROCESSING");
-        verify(knowledgeServiceClient, times(1)).updateDocumentProcessingStatus(docId, "COMPLETED");
+        verify(knowledgeServiceClient, times(1)).saveTemporaryChunks(docId, List.of("Chunk 1", "Chunk 2"));
+        verify(knowledgeServiceClient, times(1)).updateDocumentProcessingStatus(docId, "PENDING_APPROVAL");
 
         // Verify terminal state
         assertEquals(ProcessingStatus.COMPLETED, job.getStatus());

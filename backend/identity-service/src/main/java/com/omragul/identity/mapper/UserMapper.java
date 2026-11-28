@@ -19,6 +19,7 @@ import org.mapstruct.NullValuePropertyMappingStrategy;
 public interface UserMapper {
 
     @Mapping(source = "userProfile", target = "profile")
+    @Mapping(target = "roles", ignore = true)
     UserResponseDto toResponseDto(User user);
 
     UserSummaryResponseDto toSummaryResponseDto(User user);
@@ -39,6 +40,7 @@ public interface UserMapper {
     @Mapping(target = "accountLocked", ignore = true)
     @Mapping(target = "failedLoginAttempts", ignore = true)
     @Mapping(target = "lastLoginAt", ignore = true)
+    @Mapping(target = "lastLogoutAt", ignore = true)
 
     @Mapping(target = "userProfile", ignore = true)
     @Mapping(target = "userRoles", ignore = true)
@@ -72,6 +74,7 @@ public interface UserMapper {
     @Mapping(target = "accountLocked", ignore = true)
     @Mapping(target = "failedLoginAttempts", ignore = true)
     @Mapping(target = "lastLoginAt", ignore = true)
+    @Mapping(target = "lastLogoutAt", ignore = true)
 
     @Mapping(target = "userProfile", ignore = true)
     @Mapping(target = "userRoles", ignore = true)

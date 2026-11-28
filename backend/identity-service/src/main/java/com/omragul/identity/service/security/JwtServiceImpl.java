@@ -106,6 +106,11 @@ public class JwtServiceImpl implements JwtService {
 
     @Override
     public String generateAccessToken(User user, java.util.Collection<String> permissions) {
+        return generateAccessToken(user, permissions, null);
+    }
+
+    @Override
+    public String generateAccessToken(User user, java.util.Collection<String> permissions, String selectedRole) {
 
         Instant now = Instant.now();
 
@@ -123,7 +128,7 @@ public class JwtServiceImpl implements JwtService {
 
         List<String> permsList = permissions == null ? List.of() : new java.util.ArrayList<>(permissions);
 
-        return Jwts.builder()
+        var builder = Jwts.builder()
                 .subject(user.getUserId().toString())
                 .issuer(issuer)
                 .claim("username", user.getUsername())
@@ -131,7 +136,13 @@ public class JwtServiceImpl implements JwtService {
                 .claim("roles", roles)
                 .claim("permissions", permsList)
                 .issuedAt(Date.from(now))
-                .expiration(Date.from(expiration))
+                .expiration(Date.from(expiration));
+
+        if (selectedRole != null && !selectedRole.isBlank()) {
+            builder.claim("selected_role", selectedRole.toUpperCase().replace("ROLE_", ""));
+        }
+
+        return builder
                 .signWith(privateKey, Jwts.SIG.RS256)
                 .compact();
     }
