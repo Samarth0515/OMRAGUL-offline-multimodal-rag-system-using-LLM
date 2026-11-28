@@ -211,3 +211,15 @@ Desktop.ini
 
 matrix_results.json
 backend/knowledge-service/storage/
+
+
+# FAISS generated vector indexes
+**/faiss/indexes/
+**/storage/faiss/
+
+# FAISS generated binary files
+*.faiss
+*.index
+
+# Generated document metadata and vector database data
+documents.json
