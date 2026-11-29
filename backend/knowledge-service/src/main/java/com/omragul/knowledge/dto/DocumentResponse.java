@@ -7,6 +7,7 @@ public class DocumentResponse {
 
     private UUID id;
     private UUID knowledgeBaseId;
+    private String knowledgeBaseName;
     private UUID folderId;
     private UUID categoryId;
 
@@ -239,5 +240,13 @@ public class DocumentResponse {
 
     public void setRetryCount(Integer retryCount) {
         this.retryCount = retryCount;
+    }
+
+    public String getKnowledgeBaseName() {
+        return knowledgeBaseName;
+    }
+
+    public void setKnowledgeBaseName(String knowledgeBaseName) {
+        this.knowledgeBaseName = knowledgeBaseName;
     }
 }

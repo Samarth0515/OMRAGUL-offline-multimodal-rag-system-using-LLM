@@ -22,6 +22,7 @@ import AdminEvidence from './pages/admin/EvidenceManagement';
 
 // Controller Pages
 import ControllerDashboard from './pages/controller/ControllerDashboard';
+import KnowledgeBaseManagement from './pages/controller/KnowledgeBaseManagement';
 import UploadDocs from './pages/controller/UploadDocs';
 import Testing from './pages/controller/Testing';
 import ControllerEvidence from './pages/controller/EvidenceManagement';
@@ -72,6 +73,7 @@ export default function App() {
             >
               <Route index element={<Navigate to="/controller/dashboard" replace />} />
               <Route path="dashboard" element={<ControllerDashboard />} />
+              <Route path="knowledge-bases" element={<KnowledgeBaseManagement />} />
               <Route path="upload" element={<UploadDocs />} />
               <Route path="testing" element={<Testing />} />
               <Route path="evidence" element={<ControllerEvidence />} />

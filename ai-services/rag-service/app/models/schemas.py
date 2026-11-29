@@ -1,4 +1,5 @@
-from pydantic import BaseModel
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, Field
 
 
 class QueryRequest(BaseModel):
@@ -7,27 +8,33 @@ class QueryRequest(BaseModel):
 
 class QueryEmbeddingResponse(BaseModel):
     query: str
-    embedding: list[float]
+    embedding: List[float]
     dimensions: int
 
 
 class IndexRequest(BaseModel):
-    chunks: list[dict]
+    chunks: List[Dict[str, Any]]
+    knowledge_base_id: Optional[str] = None
 
 
 class IndexResponse(BaseModel):
     indexed: int
+    knowledge_base_id: Optional[str] = None
 
 
 class SearchRequest(BaseModel):
     query: str
-    top_k: int = 5
+    top_k: int = Field(default=5, ge=1)
+    knowledge_base_id: Optional[str] = None
+    modalities: Optional[List[str]] = None
 
 
 class SearchResult(BaseModel):
     score: float
-    document: dict
+    document: Dict[str, Any]
 
 
 class SearchResponse(BaseModel):
-    results: list[SearchResult] 
+    results: List[SearchResult]
+    knowledge_base_id: Optional[str] = None
+    total_found: Optional[int] = None

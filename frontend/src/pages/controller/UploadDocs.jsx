@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   Upload, FileText, Image as ImageIcon, Mic, Video, CheckCircle2,
   AlertCircle, Loader2, RefreshCw, X, FolderUp,
-  FileCheck, Play, RotateCcw, Ban, Trash2
+  FileCheck, Play, RotateCcw, Ban, Trash2, Database, Plus
 } from 'lucide-react';
 import { documentApi } from '../../api/services/documentApi';
 import { processingApi } from '../../api/services/processingApi';
@@ -102,6 +103,21 @@ function formatBytes(bytes, decimals = 1) {
 
 export default function UploadDocs() {
   const { user } = useAuth();
+  const location = useLocation();
+  const searchParams = new URLSearchParams(location.search);
+  const initialKbId = searchParams.get('kb');
+
+  const [knowledgeBases, setKnowledgeBases] = useState([]);
+  const [selectedKbId, setSelectedKbId] = useState(initialKbId || '');
+  const [kbLoading, setKbLoading] = useState(true);
+
+  // New KB Modal
+  const [showCreateKbModal, setShowCreateKbModal] = useState(false);
+  const [newKbName, setNewKbName] = useState('');
+  const [newKbDesc, setNewKbDesc] = useState('');
+  const [newKbVis, setNewKbVis] = useState('PRIVATE');
+  const [creatingKb, setCreatingKb] = useState(false);
+
   const [selectedModule, setSelectedModule] = useState(MODULES[0]);
   const [queue, setQueue] = useState([]);
   const [isProcessingQueue, setIsProcessingQueue] = useState(false);
@@ -115,6 +131,55 @@ export default function UploadDocs() {
   const fileInputRef = useRef(null);
   const folderInputRef = useRef(null);
   const pollingJobsRef = useRef(new Set());
+
+  // Fetch Knowledge Bases
+  const fetchKnowledgeBases = useCallback(async () => {
+    setKbLoading(true);
+    try {
+      const data = await documentApi.getKnowledgeBases();
+      const list = Array.isArray(data) ? data : [];
+      setKnowledgeBases(list);
+      if (initialKbId && list.some((k) => k.id === initialKbId)) {
+        setSelectedKbId(initialKbId);
+      } else if (list.length > 0) {
+        setSelectedKbId((prev) => prev || list[0].id);
+      }
+    } catch (e) {
+      console.warn('Could not load knowledge bases:', e);
+    } finally {
+      setKbLoading(false);
+    }
+  }, [initialKbId]);
+
+  useEffect(() => {
+    fetchKnowledgeBases();
+  }, [fetchKnowledgeBases]);
+
+  // Handle quick KB creation
+  const handleQuickCreateKb = async (e) => {
+    e.preventDefault();
+    if (!newKbName.trim()) return;
+    setCreatingKb(true);
+    setError(null);
+    try {
+      const created = await documentApi.createKnowledgeBase({
+        name: newKbName.trim(),
+        description: newKbDesc.trim() || undefined,
+        visibility: newKbVis,
+        ownerId: user?.id || user?.userId || '71d7427c-bc80-46d9-a3fb-e5ee7d21f915',
+      });
+      setSuccessMsg(`Knowledge Base "${created.name}" created.`);
+      setShowCreateKbModal(false);
+      setNewKbName('');
+      setNewKbDesc('');
+      await fetchKnowledgeBases();
+      setSelectedKbId(created.id);
+    } catch (err) {
+      setError(`Failed to create knowledge base: ${extractErrorMessage(err)}`);
+    } finally {
+      setCreatingKb(false);
+    }
+  };
 
   // Fetch recent jobs from processing service
   const fetchRecentJobs = useCallback(async () => {
@@ -141,6 +206,10 @@ export default function UploadDocs() {
   // Handle files added to queue
   const addFilesToQueue = (files) => {
     if (!files || files.length === 0) return;
+    if (!selectedKbId) {
+      setError('Please select or create a Knowledge Base before adding files to the ingestion queue.');
+      return;
+    }
     setError(null);
     setSuccessMsg(null);
 
@@ -311,29 +380,17 @@ export default function UploadDocs() {
       setError('No pending files to process in the queue.');
       return;
     }
+    if (!selectedKbId) {
+      setError('Please select or create a Knowledge Base first before starting ingestion.');
+      return;
+    }
 
     setIsProcessingQueue(true);
     setError(null);
     setSuccessMsg(null);
 
     try {
-      // Resolve knowledge base
-      let targetKbId;
-      try {
-        const kbs = await documentApi.getKnowledgeBases();
-        if (kbs && kbs.length > 0) {
-          targetKbId = kbs[0].id;
-        } else {
-          const newKb = await documentApi.createKnowledgeBase({
-            name: 'Primary Enterprise Corpus',
-            description: 'Auto-provisioned default multimodal knowledge store',
-            slug: 'primary-corpus',
-          });
-          targetKbId = newKb.id;
-        }
-      } catch {
-        targetKbId = '00000000-0000-0000-0000-000000000001';
-      }
+      const targetKbId = selectedKbId;
 
       // Process files sequentially to maintain predictable pipeline load
       for (const item of pendingItems) {
@@ -421,9 +478,89 @@ export default function UploadDocs() {
         </div>
       )}
 
+      {/* Knowledge Base Selection (Mandatory) */}
+      <div style={card}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+          <span style={sectionLabel}>1. Target Knowledge Base (Mandatory)</span>
+          <button
+            type="button"
+            onClick={() => setShowCreateKbModal(true)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              background: 'rgba(124, 58, 237, 0.15)',
+              border: '1px solid rgba(124, 58, 237, 0.3)',
+              color: '#c084fc',
+              padding: '6px 14px',
+              borderRadius: 8,
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            <Plus size={14} /> New Knowledge Base
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{
+            width: 42, height: 42, borderRadius: 10,
+            background: 'rgba(124, 58, 237, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center',
+            border: '1px solid rgba(124, 58, 237, 0.3)', flexShrink: 0,
+          }}>
+            <Database size={22} color="#a78bfa" />
+          </div>
+
+          <div style={{ flex: 1 }}>
+            {kbLoading ? (
+              <div style={{ fontSize: 13, color: '#94a3b8', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Loader2 size={14} className="spin" /> Loading knowledge bases...
+              </div>
+            ) : knowledgeBases.length === 0 ? (
+              <div style={{ fontSize: 13, color: '#fca5a5' }}>
+                No active knowledge bases found. Please create a knowledge base before uploading evidence.
+              </div>
+            ) : (
+              <select
+                value={selectedKbId}
+                onChange={(e) => setSelectedKbId(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '10px 14px',
+                  background: '#0d0d15',
+                  border: '1px solid rgba(124, 58, 237, 0.4)',
+                  borderRadius: 8,
+                  color: '#f8fafc',
+                  fontSize: 14,
+                  fontWeight: 600,
+                  outline: 'none',
+                  cursor: 'pointer',
+                }}
+              >
+                {knowledgeBases.map((kb) => (
+                  <option key={kb.id} value={kb.id}>
+                    {kb.name} ({kb.slug}) • {kb.visibility} • {kb.totalDocuments || 0} evidence files
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        </div>
+
+        {selectedKbId && (
+          <div style={{ marginTop: 12, fontSize: 11, color: '#94a3b8', display: 'flex', gap: 8, alignItems: 'center' }}>
+            <span>Target Isolation Namespace:</span>
+            <code style={{ color: '#a78bfa', background: 'rgba(167, 139, 250, 0.1)', padding: '2px 6px', borderRadius: 4 }}>
+              storage/evidence/{selectedKbId}/ &bull; storage/faiss/indexes/{selectedKbId}/
+            </code>
+          </div>
+        )}
+      </div>
+
       {/* Module Selector */}
       <div>
-        <span style={sectionLabel}>1. Ingestion Pipeline Modality</span>
+        <span style={sectionLabel}>2. Ingestion Pipeline Modality</span>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
           {MODULES.map((mod) => {
             const isSelected = selectedModule.id === mod.id;
@@ -462,7 +599,7 @@ export default function UploadDocs() {
 
       {/* Drag & Drop Upload Zone */}
       <div style={card}>
-        <span style={sectionLabel}>2. Batch Staging &amp; File Ingestion Queue</span>
+        <span style={sectionLabel}>3. Batch Staging &amp; File Ingestion Queue</span>
 
         <div
           onDrop={handleDrop}
@@ -801,6 +938,80 @@ export default function UploadDocs() {
           </table>
         </div>
       </div>
+
+      {/* Quick Create Knowledge Base Modal */}
+      {showCreateKbModal && (
+        <div style={{
+          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+          background: 'rgba(0, 0, 0, 0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center',
+          zIndex: 1000, backdropFilter: 'blur(4px)',
+        }}>
+          <div style={{
+            background: '#0d0d15', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: 14,
+            padding: 24, width: '100%', maxWidth: 480, boxShadow: '0 20px 40px rgba(0,0,0,0.5)',
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
+              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Plus size={16} color="#7c3aed" /> New Knowledge Base
+              </h3>
+              <button onClick={() => setShowCreateKbModal(false)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={handleQuickCreateKb} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#cbd5e1', marginBottom: 6 }}>
+                  Knowledge Base Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newKbName}
+                  onChange={(e) => setNewKbName(e.target.value)}
+                  placeholder="e.g. Artificial Intelligence"
+                  style={{ width: '100%', padding: '8px 12px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8, color: '#f8fafc', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#cbd5e1', marginBottom: 6 }}>
+                  Visibility
+                </label>
+                <select
+                  value={newKbVis}
+                  onChange={(e) => setNewKbVis(e.target.value)}
+                  style={{ width: '100%', padding: '8px 12px', background: '#161622', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8, color: '#f8fafc', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
+                >
+                  <option value="PRIVATE">PRIVATE (Owner and authorized roles only)</option>
+                  <option value="SHARED">SHARED (Team members with explicit grants)</option>
+                  <option value="PUBLIC">PUBLIC (All authenticated users)</option>
+                </select>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#cbd5e1', marginBottom: 6 }}>
+                  Description (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={newKbDesc}
+                  onChange={(e) => setNewKbDesc(e.target.value)}
+                  placeholder="Domain scope and notes..."
+                  style={{ width: '100%', padding: '8px 12px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8, color: '#f8fafc', fontSize: 13, outline: 'none', boxSizing: 'border-box', resize: 'vertical' }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
+                <button type="button" onClick={() => setShowCreateKbModal(false)} style={ghostBtn}>Cancel</button>
+                <button type="submit" disabled={creatingKb} style={selectBtn}>
+                  {creatingKb ? <><Loader2 size={13} className="spin" /> Creating...</> : 'Create Knowledge Base'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

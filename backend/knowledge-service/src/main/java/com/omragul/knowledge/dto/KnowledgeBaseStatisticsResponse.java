@@ -1,55 +1,36 @@
 package com.omragul.knowledge.dto;
 
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
 import java.util.UUID;
 
+@Getter
+@Setter
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class KnowledgeBaseStatisticsResponse {
 
     private UUID knowledgeBaseId;
     private String name;
     private String status;
+    private String visibility;
     private Integer totalDocuments;
     private Long totalSizeBytes;
 
-    public KnowledgeBaseStatisticsResponse() {
-    }
+    // Modality breakdown
+    private Integer documentCount;
+    private Integer imageCount;
+    private Integer audioCount;
+    private Integer videoCount;
 
-    public UUID getKnowledgeBaseId() {
-        return knowledgeBaseId;
-    }
-
-    public void setKnowledgeBaseId(UUID knowledgeBaseId) {
-        this.knowledgeBaseId = knowledgeBaseId;
-    }
-
-    public String getName() {
-        return name;
-    }
-
-    public void setName(String name) {
-        this.name = name;
-    }
-
-    public String getStatus() {
-        return status;
-    }
-
-    public void setStatus(String status) {
-        this.status = status;
-    }
-
-    public Integer getTotalDocuments() {
-        return totalDocuments;
-    }
-
-    public void setTotalDocuments(Integer totalDocuments) {
-        this.totalDocuments = totalDocuments;
-    }
-
-    public Long getTotalSizeBytes() {
-        return totalSizeBytes;
-    }
-
-    public void setTotalSizeBytes(Long totalSizeBytes) {
-        this.totalSizeBytes = totalSizeBytes;
-    }
+    // Lifecycle breakdown
+    private Integer processingCount;
+    private Integer indexedCount;
+    private Integer pendingApprovalCount;
+    private Integer failedCount;
 }

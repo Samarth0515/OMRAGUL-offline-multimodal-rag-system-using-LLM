@@ -83,12 +83,22 @@ public class DocumentController {
     public ResponseEntity<DocumentResponse> create(
             @Valid @RequestBody DocumentRequest request
     ) {
+        if (request == null || request.getKnowledgeBaseId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "knowledgeBaseId is required");
+        }
+        var optKb = knowledgeBaseRepository.findById(request.getKnowledgeBaseId());
+        if (optKb.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Knowledge base not found: " + request.getKnowledgeBaseId());
+        }
         Document document = DocumentMapper.toEntity(request);
+        if (document.getDocumentType() == null || document.getDocumentType().isBlank()) {
+            document.setDocumentType("DOCUMENT");
+        }
 
         Document created = documentService.create(document);
 
         return ResponseEntity.ok(
-                DocumentMapper.toResponse(created)
+                DocumentMapper.toResponse(created, optKb.get().getName())
         );
     }
 
@@ -118,16 +128,25 @@ public class DocumentController {
             return ResponseEntity.badRequest().build();
         }
 
-        // Resolve knowledgeBaseId fallback if not supplied
-        UUID resolvedKbId = knowledgeBaseId;
-        if (resolvedKbId == null) {
-            var kbs = knowledgeBaseRepository.findAll();
-            if (!kbs.isEmpty()) {
-                resolvedKbId = kbs.get(0).getId();
-            } else {
-                resolvedKbId = UUID.fromString("d044a7f0-37a0-4a6e-a67c-074e200f8180");
-            }
+        if (knowledgeBaseId == null) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "knowledgeBaseId is mandatory for evidence upload"
+            );
         }
+
+        var optKb = knowledgeBaseRepository.findById(knowledgeBaseId);
+        if (optKb.isEmpty()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.NOT_FOUND, "Knowledge base not found: " + knowledgeBaseId
+            );
+        }
+        var kbEntity = optKb.get();
+        if (kbEntity.getStatus() != com.omragul.knowledge.entity.KnowledgeBase.Status.ACTIVE) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Selected knowledge base is not active (" + kbEntity.getStatus() + ")"
+            );
+        }
+        UUID resolvedKbId = knowledgeBaseId;
 
         String originalFilename = file.getOriginalFilename();
         if (originalFilename == null || originalFilename.isBlank()) {
@@ -179,13 +198,14 @@ public class DocumentController {
         }
         String checksum = hexString.toString();
 
-        // Target directory: storage/corpus/{resolvedKbId}
-        Path targetDir = Paths.get("storage", "corpus", resolvedKbId.toString());
-        Files.createDirectories(targetDir);
+        String modalityFolder = switch (docType.toUpperCase(java.util.Locale.ROOT)) {
+            case "IMAGE" -> "images";
+            case "AUDIO" -> "audio";
+            case "VIDEO" -> "videos";
+            default -> "documents";
+        };
 
-        String storedFilename = UUID.randomUUID() + "_" + originalFilename.replaceAll("\\s+", "_");
-        Path targetPath = targetDir.resolve(storedFilename);
-        Files.write(targetPath, bytes);
+        String storedFilename = originalFilename.replaceAll("\\s+", "_");
 
         // Resolve ownerId
         UUID resolvedOwnerId = ownerId;
@@ -208,7 +228,7 @@ public class DocumentController {
         doc.setName(name);
         doc.setOriginalFilename(originalFilename);
         doc.setStoredFilename(storedFilename);
-        doc.setStoragePath(targetPath.toAbsolutePath().toString());
+        doc.setStoragePath("pending");
         doc.setFileExtension(ext);
         doc.setMimeType(mimeType);
         doc.setDocumentType(docType);
@@ -220,7 +240,23 @@ public class DocumentController {
         doc.setRetryCount(0);
 
         Document created = documentService.create(doc);
-        return ResponseEntity.ok(DocumentMapper.toResponse(created));
+        UUID generatedDocId = created.getId();
+
+        // Centralized project-level storage architecture:
+        // storage/evidence/<knowledge_base_id>/<modality>/<document_id>/<filename>
+        String storageRoot = System.getenv("STORAGE_ROOT");
+        Path baseEvidenceDir = (storageRoot != null && !storageRoot.isBlank())
+                ? Paths.get(storageRoot, "evidence", resolvedKbId.toString(), modalityFolder, generatedDocId.toString())
+                : Paths.get("storage", "evidence", resolvedKbId.toString(), modalityFolder, generatedDocId.toString());
+
+        Files.createDirectories(baseEvidenceDir);
+        Path targetPath = baseEvidenceDir.resolve(storedFilename);
+        Files.write(targetPath, bytes);
+
+        created.setStoragePath(targetPath.toAbsolutePath().toString());
+        created = documentRepository.save(created);
+
+        return ResponseEntity.ok(DocumentMapper.toResponse(created, kbEntity.getName()));
     }
 
     // =========================================================
@@ -609,8 +645,9 @@ public class DocumentController {
     public ResponseEntity<DocumentResponse> delete(
             @PathVariable UUID id
     ) {
+        Document doc = documentService.getById(id);
         tempChunkRepository.deleteByDocumentId(id);
-        ragServiceClient.deleteChunks(id);
+        ragServiceClient.deleteChunks(id, doc.getKnowledgeBaseId());
         Document deleted =
                 documentService.softDelete(id);
 
@@ -629,6 +666,7 @@ public class DocumentController {
             description = "Retrieves documents filtered by owner, document type, approval status, processing status, or search term"
     )
     public ResponseEntity<List<DocumentResponse>> getAllDocuments(
+            @RequestParam(value = "knowledgeBaseId", required = false) UUID knowledgeBaseId,
             @RequestParam(value = "ownerId", required = false) UUID ownerId,
             @RequestParam(value = "documentType", required = false) String documentType,
             @RequestParam(value = "approvalStatus", required = false) String approvalStatus,
@@ -637,8 +675,19 @@ public class DocumentController {
             HttpServletRequest request
     ) {
         List<Document> all = documentRepository.findAll();
+        java.util.Map<UUID, String> kbNames = knowledgeBaseRepository.findAll().stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        com.omragul.knowledge.entity.KnowledgeBase::getId,
+                        com.omragul.knowledge.entity.KnowledgeBase::getName,
+                        (a, b) -> a
+                ));
+
         List<DocumentResponse> filtered = all.stream()
                 .filter(d -> d.getStatus() != Document.Status.DELETED)
+                .filter(d -> {
+                    if (knowledgeBaseId == null) return true;
+                    return knowledgeBaseId.equals(d.getKnowledgeBaseId());
+                })
                 .filter(d -> {
                     if (ownerId == null) return true;
                     return ownerId.equals(d.getOwnerId());
@@ -669,7 +718,7 @@ public class DocumentController {
                     }
                     return 0;
                 })
-                .map(DocumentMapper::toResponse)
+                .map(d -> DocumentMapper.toResponse(d, kbNames.get(d.getKnowledgeBaseId())))
                 .toList();
 
         return ResponseEntity.ok(filtered);
@@ -688,7 +737,7 @@ public class DocumentController {
     ) {
         Document doc = documentService.getById(id);
         tempChunkRepository.deleteByDocumentId(id);
-        ragServiceClient.deleteChunks(id);
+        ragServiceClient.deleteChunks(id, doc.getKnowledgeBaseId());
         List<com.omragul.knowledge.entity.TemporaryDocumentChunk> toSave = new ArrayList<>();
         if (chunks != null) {
             for (int i = 0; i < chunks.size(); i++) {
@@ -736,12 +785,16 @@ public class DocumentController {
         var tempChunks = tempChunkRepository.findByDocumentIdOrderByChunkIndexAsc(id);
         List<String> chunkTexts = tempChunks.stream().map(com.omragul.knowledge.entity.TemporaryDocumentChunk::getChunkText).toList();
 
-        if (!chunkTexts.isEmpty()) {
-            // Insert into permanent vector database
-            String filename = doc.getOriginalFilename() != null ? doc.getOriginalFilename() : doc.getName();
-            String sourceType = doc.getDocumentType() != null ? doc.getDocumentType() : "DOCUMENT";
-            ragServiceClient.indexChunks(id, doc.getKnowledgeBaseId(), filename, sourceType, chunkTexts);
+        if (chunkTexts.isEmpty()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Document cannot be approved: no staged chunks exist. Ensure processing has completed."
+            );
         }
+
+        // Insert into permanent vector database
+        String filename = doc.getOriginalFilename() != null ? doc.getOriginalFilename() : doc.getName();
+        String sourceType = doc.getDocumentType() != null ? doc.getDocumentType() : "DOCUMENT";
+        ragServiceClient.indexChunks(id, doc.getKnowledgeBaseId(), filename, sourceType, chunkTexts);
 
         UUID adminId = resolveUserId(request);
         doc.setApprovalStatus("APPROVED");
@@ -772,7 +825,7 @@ public class DocumentController {
 
         Document doc = documentService.getById(id);
         tempChunkRepository.deleteByDocumentId(id);
-        ragServiceClient.deleteChunks(id);
+        ragServiceClient.deleteChunks(id, doc.getKnowledgeBaseId());
 
         String reason = (body != null && body.containsKey("reason"))
                 ? body.get("reason")

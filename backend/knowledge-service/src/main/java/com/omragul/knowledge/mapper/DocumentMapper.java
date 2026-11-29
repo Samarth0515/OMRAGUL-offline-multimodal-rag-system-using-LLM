@@ -130,6 +130,14 @@ public final class DocumentMapper {
         return response;
     }
 
+    public static DocumentResponse toResponse(Document entity, String knowledgeBaseName) {
+        DocumentResponse response = toResponse(entity);
+        if (response != null && knowledgeBaseName != null) {
+            response.setKnowledgeBaseName(knowledgeBaseName);
+        }
+        return response;
+    }
+
     // =========================================================
     // List<Document> -> List<DocumentResponse>
     // =========================================================

@@ -326,7 +326,11 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
                         jobId, job.getAttemptCount(), job.getMaxAttempts());
                 job.setStatus(ProcessingStatus.QUEUED);
                 job.setStage(ProcessingStage.INITIALIZATION);
-                job.setCurrentStep("Awaiting retry after transient failure: " + errorMessage);
+                String step = "Awaiting retry after transient failure: " + (errorMessage != null ? errorMessage : "");
+                if (step.length() > 250) {
+                    step = step.substring(0, 247) + "...";
+                }
+                job.setCurrentStep(step);
                 job.setErrorCode(errorCode);
                 job.setErrorMessage(errorMessage);
                 repository.save(job);
