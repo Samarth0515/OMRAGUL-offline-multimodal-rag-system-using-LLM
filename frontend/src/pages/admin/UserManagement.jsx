@@ -1,7 +1,7 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Lock, Unlock, AlertCircle, CheckCircle2, Loader2,
-  UserPlus, Search, RefreshCw, Users, Shield, Eye, X, ArrowUpDown, TrendingUp
+  UserPlus, Search, RefreshCw, Users, Shield, Eye, X, ArrowUpDown, TrendingUp, Copy, Check
 } from 'lucide-react';
 import { userApi } from '../../api/services/userApi';
 import { extractErrorMessage } from '../../api/client';
@@ -74,6 +74,52 @@ export default function UserManagement() {
   const [promoteLoading, setPromoteLoading] = useState(false);
   const [promoteError, setPromoteError] = useState(null);
 
+  // Accessible Synchronized Horizontal Scrolling
+  const [copiedId, setCopiedId] = useState(null);
+  const topScrollRef = useRef(null);
+  const tableScrollRef = useRef(null);
+  const isSyncingRef = useRef(false);
+  const [tableScrollWidth, setTableScrollWidth] = useState(0);
+  const [hasHorizontalOverflow, setHasHorizontalOverflow] = useState(false);
+
+  const updateScrollMetrics = useCallback(() => {
+    if (tableScrollRef.current) {
+      const { scrollWidth, clientWidth } = tableScrollRef.current;
+      setTableScrollWidth(scrollWidth);
+      setHasHorizontalOverflow(scrollWidth > clientWidth);
+    }
+  }, []);
+
+  const handleTopScroll = () => {
+    if (isSyncingRef.current) return;
+    isSyncingRef.current = true;
+    if (tableScrollRef.current && topScrollRef.current) {
+      tableScrollRef.current.scrollLeft = topScrollRef.current.scrollLeft;
+    }
+    requestAnimationFrame(() => {
+      isSyncingRef.current = false;
+    });
+  };
+
+  const handleTableScroll = () => {
+    if (isSyncingRef.current) return;
+    isSyncingRef.current = true;
+    if (topScrollRef.current && tableScrollRef.current) {
+      topScrollRef.current.scrollLeft = tableScrollRef.current.scrollLeft;
+    }
+    requestAnimationFrame(() => {
+      isSyncingRef.current = false;
+    });
+  };
+
+  const copyToClipboard = (text, id) => {
+    if (navigator?.clipboard?.writeText) {
+      navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 2000);
+    }
+  };
+
   const fetchUsers = useCallback(async (isManual = false) => {
     if (isManual) setLoading(true);
     setError(null);
@@ -97,6 +143,14 @@ export default function UserManagement() {
     }, 8000);
     return () => clearInterval(timer);
   }, [fetchUsers]);
+
+  // Recalculate horizontal scroll width on resize or user list updates
+  useEffect(() => {
+    updateScrollMetrics();
+    const handleResize = () => updateScrollMetrics();
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [updateScrollMetrics, users]);
 
   const handleToggleLock = async (user) => {
     const userId = user.id || user.userId;
@@ -344,145 +398,239 @@ export default function UserManagement() {
             <p>No user accounts matched the filter criteria.</p>
           </div>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.08)', color: '#94a3b8', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  <th style={{ padding: '12px 14px' }}>User ID</th>
-                  <th style={{ padding: '12px 14px', cursor: 'pointer' }} onClick={() => toggleSort('fullName')}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      Name <ArrowUpDown size={11} />
-                    </span>
-                  </th>
-                  <th style={{ padding: '12px 14px', cursor: 'pointer' }} onClick={() => toggleSort('username')}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      Email / Username <ArrowUpDown size={11} />
-                    </span>
-                  </th>
-                  <th style={{ padding: '12px 14px' }}>Role</th>
-                  <th style={{ padding: '12px 14px', cursor: 'pointer' }} onClick={() => toggleSort('lastLoginAt')}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      Login Time <ArrowUpDown size={11} />
-                    </span>
-                  </th>
-                  <th style={{ padding: '12px 14px' }}>Logout Time</th>
-                  <th style={{ padding: '12px 14px' }}>Status</th>
-                  <th style={{ padding: '12px 14px', cursor: 'pointer' }} onClick={() => toggleSort('createdAt')}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      Account Created <ArrowUpDown size={11} />
-                    </span>
-                  </th>
-                  <th style={{ padding: '12px 14px', textAlign: 'right' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredUsers.map((u) => {
-                  const rolesList = u.roles || ['USER'];
+          <div>
+            {/* Accessible Synchronized Top Horizontal Scrollbar */}
+            {hasHorizontalOverflow && (
+              <div
+                ref={topScrollRef}
+                onScroll={handleTopScroll}
+                style={{
+                  overflowX: 'auto',
+                  overflowY: 'hidden',
+                  width: '100%',
+                  height: 12,
+                  marginBottom: 8,
+                  background: 'rgba(255, 255, 255, 0.02)',
+                  borderRadius: 6,
+                }}
+                title="Scroll table horizontally"
+              >
+                <div style={{ width: tableScrollWidth, height: 1 }} />
+              </div>
+            )}
 
-                  return (
-                    <tr
-                      key={u.id}
-                      style={{
-                        borderBottom: '1px solid rgba(255, 255, 255, 0.04)',
-                        transition: 'background 0.15s ease',
-                      }}
-                      onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(255, 255, 255, 0.02)')}
-                      onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-                    >
-                      <td style={{ padding: '12px 14px' }}>
-                        <code style={{ fontSize: 11, color: '#a78bfa', background: 'rgba(167, 139, 250, 0.1)', padding: '2px 6px', borderRadius: 4 }}>
-                          {String(u.id || '').slice(0, 8)}...
-                        </code>
-                      </td>
-                      <td style={{ padding: '12px 14px', fontWeight: 600, color: '#f8fafc' }}>
-                        {u.fullName}
-                      </td>
-                      <td style={{ padding: '12px 14px' }}>
-                        <div>
-                          <span style={{ color: '#f1f5f9', fontWeight: 600 }}>{u.username}</span>
-                          <span style={{ display: 'block', fontSize: 11, color: '#64748b' }}>{u.email}</span>
-                        </div>
-                      </td>
-                      <td style={{ padding: '12px 14px' }}>
-                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                          {rolesList.map((r) => (
-                            <span
-                              key={r}
-                              style={{
-                                fontSize: 10,
-                                fontWeight: 700,
-                                padding: '2px 7px',
-                                borderRadius: 6,
-                                background: r === 'ADMIN' ? 'rgba(234, 88, 12, 0.15)' :
-                                            r === 'CONTROLLER' ? 'rgba(124, 58, 237, 0.15)' : 'rgba(8, 145, 178, 0.15)',
-                                color: r === 'ADMIN' ? '#fb923c' :
-                                       r === 'CONTROLLER' ? '#c084fc' : '#22d3ee',
-                              }}
-                            >
-                              {r}
+            <div
+              ref={tableScrollRef}
+              onScroll={handleTableScroll}
+              style={{
+                overflowX: 'auto',
+                width: '100%',
+                position: 'relative',
+                borderRadius: 8,
+              }}
+            >
+              <table style={{ width: '100%', minWidth: 1080, borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.08)', color: '#94a3b8', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    <th style={{ padding: '12px 14px', width: 110 }}>User ID</th>
+                    <th style={{ padding: '12px 14px', width: 150, cursor: 'pointer' }} onClick={() => toggleSort('fullName')}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        Name <ArrowUpDown size={11} />
+                      </span>
+                    </th>
+                    <th style={{ padding: '12px 14px', width: 200, cursor: 'pointer' }} onClick={() => toggleSort('username')}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        Email / Username <ArrowUpDown size={11} />
+                      </span>
+                    </th>
+                    <th style={{ padding: '12px 14px', width: 120 }}>Role</th>
+                    <th style={{ padding: '12px 14px', width: 120, cursor: 'pointer' }} onClick={() => toggleSort('lastLoginAt')}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        Login Time <ArrowUpDown size={11} />
+                      </span>
+                    </th>
+                    <th style={{ padding: '12px 14px', width: 120 }}>Logout Time</th>
+                    <th style={{ padding: '12px 14px', width: 100 }}>Status</th>
+                    <th style={{ padding: '12px 14px', width: 120, cursor: 'pointer' }} onClick={() => toggleSort('createdAt')}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        Account Created <ArrowUpDown size={11} />
+                      </span>
+                    </th>
+                    <th style={{
+                      padding: '12px 14px',
+                      textAlign: 'right',
+                      position: 'sticky',
+                      right: 0,
+                      background: '#0d0d17',
+                      zIndex: 2,
+                      boxShadow: '-4px 0 8px rgba(0,0,0,0.4)',
+                      width: 220,
+                      minWidth: 220,
+                    }}>
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredUsers.map((u) => {
+                    const rolesList = u.roles || ['USER'];
+
+                    return (
+                      <tr
+                        key={u.id}
+                        style={{
+                          borderBottom: '1px solid rgba(255, 255, 255, 0.04)',
+                          transition: 'background 0.15s ease',
+                        }}
+                        onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(255, 255, 255, 0.02)')}
+                        onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                      >
+                        <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
+                          <button
+                            type="button"
+                            onClick={() => copyToClipboard(String(u.id || ''), u.id)}
+                            title={`Click to copy full UUID: ${u.id}`}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 5,
+                              fontSize: 11,
+                              color: '#a78bfa',
+                              background: 'rgba(167, 139, 250, 0.1)',
+                              padding: '3px 8px',
+                              borderRadius: 6,
+                              border: '1px solid rgba(167, 139, 250, 0.25)',
+                              cursor: 'pointer',
+                              fontFamily: 'monospace',
+                            }}
+                          >
+                            {copiedId === u.id ? <Check size={11} color="#34d399" /> : <Copy size={11} color="#a78bfa" />}
+                            <span>{String(u.id || '').slice(0, 8)}...</span>
+                          </button>
+                        </td>
+                        <td
+                          style={{
+                            padding: '12px 14px',
+                            fontWeight: 600,
+                            color: '#f8fafc',
+                            maxWidth: 150,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title={u.fullName}
+                        >
+                          {u.fullName}
+                        </td>
+                        <td
+                          style={{
+                            padding: '12px 14px',
+                            maxWidth: 200,
+                            overflow: 'hidden',
+                          }}
+                          title={`${u.username} (${u.email})`}
+                        >
+                          <div style={{ overflow: 'hidden' }}>
+                            <span style={{ color: '#f1f5f9', fontWeight: 600, display: 'block', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
+                              {u.username}
                             </span>
-                          ))}
-                        </div>
-                      </td>
-                      <td style={{ padding: '12px 14px', color: '#94a3b8', fontSize: 12 }}>
-                        {formatTimestamp(u.lastLoginAt)}
-                      </td>
-                      <td style={{ padding: '12px 14px', color: '#94a3b8', fontSize: 12 }}>
-                        {formatTimestamp(u.lastLogoutAt)}
-                      </td>
-                      <td style={{ padding: '12px 14px' }}>
-                        <span style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 4,
-                          fontSize: 10,
-                          fontWeight: 700,
-                          padding: '2px 8px',
-                          borderRadius: 99,
-                          background: u.isLocked ? 'rgba(239, 68, 68, 0.15)' : 'rgba(16, 185, 129, 0.15)',
-                          color: u.isLocked ? '#ef4444' : '#10b981',
+                            <span style={{ display: 'block', fontSize: 11, color: '#64748b', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
+                              {u.email}
+                            </span>
+                          </div>
+                        </td>
+                        <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                            {rolesList.map((r) => (
+                              <span
+                                key={r}
+                                style={{
+                                  fontSize: 10,
+                                  fontWeight: 700,
+                                  padding: '2px 7px',
+                                  borderRadius: 6,
+                                  background: r === 'ADMIN' ? 'rgba(234, 88, 12, 0.15)' :
+                                              r === 'CONTROLLER' ? 'rgba(124, 58, 237, 0.15)' : 'rgba(8, 145, 178, 0.15)',
+                                  color: r === 'ADMIN' ? '#fb923c' :
+                                         r === 'CONTROLLER' ? '#c084fc' : '#22d3ee',
+                                }}
+                              >
+                                {r}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td style={{ padding: '12px 14px', color: '#94a3b8', fontSize: 12, whiteSpace: 'nowrap' }}>
+                          {formatTimestamp(u.lastLoginAt)}
+                        </td>
+                        <td style={{ padding: '12px 14px', color: '#94a3b8', fontSize: 12, whiteSpace: 'nowrap' }}>
+                          {formatTimestamp(u.lastLogoutAt)}
+                        </td>
+                        <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
+                          <span style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: '2px 8px',
+                            borderRadius: 99,
+                            background: u.isLocked ? 'rgba(239, 68, 68, 0.15)' : 'rgba(16, 185, 129, 0.15)',
+                            color: u.isLocked ? '#ef4444' : '#10b981',
+                          }}>
+                            {u.isLocked ? <Lock size={10} /> : <Unlock size={10} />}
+                            {u.isLocked ? 'Locked' : 'Unlocked'}
+                          </span>
+                        </td>
+                        <td style={{ padding: '12px 14px', color: '#94a3b8', fontSize: 12, whiteSpace: 'nowrap' }}>
+                          {formatTimestamp(u.createdAt)}
+                        </td>
+                        <td style={{
+                          padding: '12px 14px',
+                          textAlign: 'right',
+                          position: 'sticky',
+                          right: 0,
+                          background: '#0d0d17',
+                          zIndex: 1,
+                          boxShadow: '-4px 0 8px rgba(0,0,0,0.4)',
+                          width: 220,
+                          minWidth: 220,
+                          whiteSpace: 'nowrap',
                         }}>
-                          {u.isLocked ? <Lock size={10} /> : <Unlock size={10} />}
-                          {u.isLocked ? 'Locked' : 'Unlocked'}
-                        </span>
-                      </td>
-                      <td style={{ padding: '12px 14px', color: '#94a3b8', fontSize: 12 }}>
-                        {formatTimestamp(u.createdAt)}
-                      </td>
-                      <td style={{ padding: '12px 14px', textAlign: 'right' }}>
-                        <div style={{ display: 'inline-flex', gap: 6 }}>
-                          <button
-                            onClick={() => setViewingUser(u)}
-                            style={actionBtnView}
-                            title="View Account Overview"
-                          >
-                            <Eye size={12} /> View
-                          </button>
-                          {canPromote(rolesList) && (
+                          <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center', justifyContent: 'flex-end' }}>
                             <button
-                              onClick={() => openPromoteModal(u)}
-                              style={actionBtnPromote}
-                              title="Promote User Role"
+                              onClick={() => setViewingUser(u)}
+                              style={actionBtnView}
+                              title="View Account Overview"
                             >
-                              <TrendingUp size={12} /> Promote Role
+                              <Eye size={12} /> View
                             </button>
-                          )}
-                          <button
-                            onClick={() => handleToggleLock(u)}
-                            style={u.isLocked ? actionBtnUnlock : actionBtnLock}
-                            disabled={actionLoading}
-                            title={u.isLocked ? 'Unlock User Access' : 'Lock User Access'}
-                          >
-                            {u.isLocked ? <Unlock size={12} /> : <Lock size={12} />}
-                            {u.isLocked ? 'Unlock' : 'Lock'}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                            {canPromote(rolesList) && (
+                              <button
+                                onClick={() => openPromoteModal(u)}
+                                style={actionBtnPromote}
+                                title="Promote User Role"
+                              >
+                                <TrendingUp size={12} /> Promote Role
+                              </button>
+                            )}
+                            <button
+                              onClick={() => handleToggleLock(u)}
+                              style={u.isLocked ? actionBtnUnlock : actionBtnLock}
+                              disabled={actionLoading}
+                              title={u.isLocked ? 'Unlock User Access' : 'Lock User Access'}
+                            >
+                              {u.isLocked ? <Unlock size={12} /> : <Lock size={12} />}
+                              {u.isLocked ? 'Unlock' : 'Lock'}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>
@@ -795,8 +943,8 @@ export default function UserManagement() {
   );
 }
 
-const wrap = { padding: '24px 28px', maxWidth: 1240, display: 'flex', flexDirection: 'column', gap: 20 };
-const card = { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 16, padding: '20px' };
+const wrap = { width: '100%', minWidth: 0, boxSizing: 'border-box', padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: 20 };
+const card = { width: '100%', minWidth: 0, boxSizing: 'border-box', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 16, padding: '20px' };
 const searchWrap = { display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: '8px 14px', width: 340 };
 const searchInput = { flex: 1, background: 'none', border: 'none', outline: 'none', fontSize: 13, color: '#f1f5f9' };
 const filterSelect = { padding: '8px 12px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.1)', background: '#0a0a14', color: '#f1f5f9', fontSize: 12, outline: 'none' };

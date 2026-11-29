@@ -54,12 +54,12 @@ export function ControllerLayout({ children }) {
         onNavClick={handleNav}
         nav={NAV}
       />
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <div style={{ flex: 1, minWidth: 0, width: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <TopBar
           role="controller"
           pageLabel={currentLabel}
         />
-        <main style={{ flex: 1, overflowY: 'auto' }}>
+        <main style={{ flex: 1, minWidth: 0, width: '100%', overflowY: 'auto' }}>
           <ErrorBoundary fallbackTitle="Controller Workspace Error">
             {children || <Outlet />}
           </ErrorBoundary>

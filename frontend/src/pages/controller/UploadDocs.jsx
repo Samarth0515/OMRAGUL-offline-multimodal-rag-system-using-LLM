@@ -119,7 +119,21 @@ export default function UploadDocs() {
   const [creatingKb, setCreatingKb] = useState(false);
 
   const [selectedModule, setSelectedModule] = useState(MODULES[0]);
-  const [queue, setQueue] = useState([]);
+
+  // Load initial queue from sessionStorage for resilience across navigation and refresh
+  const [queue, setQueue] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem('omragul_staged_queue');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore
+    }
+    return [];
+  });
+
   const [isProcessingQueue, setIsProcessingQueue] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [error, setError] = useState(null);
@@ -130,7 +144,26 @@ export default function UploadDocs() {
 
   const fileInputRef = useRef(null);
   const folderInputRef = useRef(null);
-  const pollingJobsRef = useRef(new Set());
+
+  // Sync queue changes to sessionStorage (stripping non-serializable File objects)
+  useEffect(() => {
+    try {
+      const serializable = queue.map(({ file, ...rest }) => rest);
+      sessionStorage.setItem('omragul_staged_queue', JSON.stringify(serializable));
+    } catch {
+      // Storage quota or private browsing
+    }
+  }, [queue]);
+
+  const updateQueueItem = useCallback((id, updater) => {
+    setQueue((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const updates = typeof updater === 'function' ? updater(item) : updater;
+        return { ...item, ...updates };
+      })
+    );
+  }, []);
 
   // Fetch Knowledge Bases
   const fetchKnowledgeBases = useCallback(async () => {
@@ -203,6 +236,101 @@ export default function UploadDocs() {
     fetchRecentJobs();
   }, [fetchRecentJobs]);
 
+  // Continuous background polling for all active jobs
+  useEffect(() => {
+    const activeItems = queue.filter(
+      (item) => ['RUNNING', 'QUEUED', 'UPLOADING', 'ENQUEUED'].includes(item.status) && item.jobId
+    );
+
+    if (activeItems.length === 0) return;
+
+    let isMounted = true;
+    const pollInterval = setInterval(async () => {
+      for (const item of activeItems) {
+        if (!isMounted) break;
+        try {
+          const statusRes = await processingApi.getJobStatus(item.jobId);
+          const curStatus = (statusRes?.status || statusRes?.data_status || '').toUpperCase();
+          const curStage = statusRes?.current_step || statusRes?.currentStep || statusRes?.stage || 'PROCESSING';
+          const errorMsg = statusRes?.error_message || statusRes?.errorMessage;
+
+          if (curStatus === 'COMPLETED') {
+            updateQueueItem(item.id, (prev) => ({
+              ...prev,
+              status: 'PENDING_APPROVAL',
+              stage: 'Staged & Awaiting Approval',
+              progress: 100,
+              error: null,
+            }));
+            fetchRecentJobs();
+          } else if (curStatus === 'FAILED') {
+            updateQueueItem(item.id, (prev) => ({
+              ...prev,
+              status: 'FAILED',
+              stage: 'Processing Failed',
+              progress: 0,
+              error: errorMsg || 'Processing failed',
+            }));
+            fetchRecentJobs();
+          } else if (curStatus === 'CANCELLED') {
+            updateQueueItem(item.id, (prev) => ({
+              ...prev,
+              status: 'CANCELLED',
+              stage: 'Cancelled',
+              error: null,
+            }));
+            fetchRecentJobs();
+          } else {
+            // Secondary validation: check document directly in knowledge service
+            if (item.docId) {
+              try {
+                const docRes = await documentApi.getAllDocuments({ search: item.name });
+                const matched = Array.isArray(docRes)
+                  ? docRes.find((d) => d.id === item.docId)
+                  : docRes?.content?.find((d) => d.id === item.docId);
+
+                if (matched && (matched.approvalStatus === 'PENDING_APPROVAL' || matched.processingStatus === 'PENDING_APPROVAL')) {
+                  updateQueueItem(item.id, (prev) => ({
+                    ...prev,
+                    status: 'PENDING_APPROVAL',
+                    stage: 'Staged & Awaiting Approval',
+                    progress: 100,
+                    error: null,
+                  }));
+                  fetchRecentJobs();
+                  continue;
+                }
+              } catch {
+                // Secondary check quiet fallback
+              }
+            }
+
+            // Normal in-flight update: advance progress smoothly without exceeding 95%
+            updateQueueItem(item.id, (prev) => {
+              if (['PENDING_APPROVAL', 'COMPLETED', 'APPROVED', 'FAILED', 'CANCELLED', 'REJECTED'].includes(prev.status)) {
+                return prev;
+              }
+              const nextProg = Math.min((prev.progress || 65) + 2, 95);
+              return {
+                ...prev,
+                status: 'RUNNING',
+                stage: curStage.length > 50 ? curStage.slice(0, 47) + '...' : curStage,
+                progress: nextProg,
+              };
+            });
+          }
+        } catch {
+          // Gracefully continue polling on network hiccup
+        }
+      }
+    }, 2000);
+
+    return () => {
+      isMounted = false;
+      clearInterval(pollInterval);
+    };
+  }, [queue, updateQueueItem, fetchRecentJobs]);
+
   // Handle files added to queue
   const addFilesToQueue = (files) => {
     if (!files || files.length === 0) return;
@@ -220,9 +348,9 @@ export default function UploadDocs() {
       size: file.size,
       type: file.type || getMimeType(file.name),
       ext: file.name.split('.').pop().toLowerCase(),
-      status: 'IDLE', // IDLE, HASHING, REGISTERING, ENQUEUED, RUNNING, COMPLETED, FAILED, CANCELLED
+      status: 'STAGED', // STAGED, UPLOADING, QUEUED, RUNNING, PENDING_APPROVAL, APPROVED, FAILED, REJECTED, CANCELLED
       progress: 0,
-      stage: 'Pending',
+      stage: 'Staged',
       checksum: null,
       docId: null,
       jobId: null,
@@ -254,26 +382,34 @@ export default function UploadDocs() {
   };
 
   const clearCompleted = () => {
-    setQueue((prev) => prev.filter((item) => item.status !== 'COMPLETED' && item.status !== 'PENDING_APPROVAL'));
+    setQueue((prev) =>
+      prev.filter(
+        (item) => !['COMPLETED', 'PENDING_APPROVAL', 'APPROVED'].includes(item.status)
+      )
+    );
   };
 
   const clearAllQueue = () => {
     if (isProcessingQueue) return;
     setQueue([]);
+    sessionStorage.removeItem('omragul_staged_queue');
   };
 
   // Process a single queue item
   const processItem = async (item, targetKbId) => {
     // Step 1: Hashing
-    setQueue((prev) =>
-      prev.map((q) => (q.id === item.id ? { ...q, status: 'HASHING', stage: 'Computing SHA-256', progress: 15 } : q))
-    );
-    const checksum = await computeSha256(item.file);
+    updateQueueItem(item.id, { status: 'UPLOADING', stage: 'Computing SHA-256', progress: 15 });
+    const checksum = item.file
+      ? await computeSha256(item.file)
+      : (item.checksum || `sha256_${Date.now()}`);
 
     // Step 2: Register Document & Upload File
-    setQueue((prev) =>
-      prev.map((q) => (q.id === item.id ? { ...q, status: 'REGISTERING', checksum, stage: 'Knowledge Registry & Upload', progress: 35 } : q))
-    );
+    updateQueueItem(item.id, {
+      status: 'UPLOADING',
+      checksum,
+      stage: 'Knowledge Registry & Upload',
+      progress: 35,
+    });
 
     let docRecord;
     if (item.file) {
@@ -304,9 +440,12 @@ export default function UploadDocs() {
     const docId = docRecord.id;
 
     // Step 3: Enqueue Processing Job
-    setQueue((prev) =>
-      prev.map((q) => (q.id === item.id ? { ...q, status: 'ENQUEUED', docId, stage: 'Enqueuing Pipeline', progress: 50 } : q))
-    );
+    updateQueueItem(item.id, {
+      status: 'QUEUED',
+      docId,
+      stage: 'Enqueuing Pipeline',
+      progress: 50,
+    });
 
     const job = await processingApi.createJob({
       document_id: docId,
@@ -316,66 +455,21 @@ export default function UploadDocs() {
 
     const jobId = job.id;
 
-    setQueue((prev) =>
-      prev.map((q) => (q.id === item.id ? { ...q, status: 'RUNNING', jobId, stage: job.stage || 'EXTRACTION', progress: 65 } : q))
-    );
+    // Step 4: Dispatch to RUNNING state. The dedicated background polling effect monitors until completion.
+    updateQueueItem(item.id, {
+      status: 'RUNNING',
+      jobId,
+      docId,
+      stage: job.stage || 'Extraction & Transcription',
+      progress: 65,
+    });
 
-    // Step 4: Poll status until completion
-    pollingJobsRef.current.add(jobId);
-    let attempts = 0;
-    const maxPollAttempts = 40; // 40 * 2000ms = 80 seconds
-
-    while (pollingJobsRef.current.has(jobId) && attempts < maxPollAttempts) {
-      await new Promise((res) => setTimeout(res, 2000));
-      attempts++;
-
-      try {
-        const statusRes = await processingApi.getJobStatus(jobId);
-        const curStatus = statusRes.status || statusRes.data_status;
-        const curStage = statusRes.stage || statusRes.current_step || 'PROCESSING';
-
-        if (curStatus === 'COMPLETED') {
-          pollingJobsRef.current.delete(jobId);
-          setQueue((prev) =>
-            prev.map((q) => (q.id === item.id ? { ...q, status: 'PENDING_APPROVAL', stage: 'Staged & Awaiting Approval', progress: 100 } : q))
-          );
-          fetchRecentJobs();
-          break;
-        } else if (curStatus === 'FAILED' || curStatus === 'CANCELLED') {
-          pollingJobsRef.current.delete(jobId);
-          setQueue((prev) =>
-            prev.map((q) =>
-              q.id === item.id
-                ? { ...q, status: curStatus, stage: curStatus, error: statusRes.error_message || 'Processing aborted' }
-                : q
-            )
-          );
-          break;
-        } else {
-          setQueue((prev) =>
-            prev.map((q) =>
-              q.id === item.id
-                ? { ...q, stage: curStage, progress: Math.min(65 + attempts * 3, 95) }
-                : q
-            )
-          );
-        }
-      } catch {
-        // Continue polling
-      }
-    }
-
-    if (attempts >= maxPollAttempts) {
-      pollingJobsRef.current.delete(jobId);
-      setQueue((prev) =>
-        prev.map((q) => (q.id === item.id ? { ...q, status: 'RUNNING', stage: 'Background Ingestion Active' } : q))
-      );
-    }
+    fetchRecentJobs();
   };
 
   // Start processing entire queue
   const handleStartBatch = async () => {
-    const pendingItems = queue.filter((item) => item.status === 'IDLE' || item.status === 'FAILED');
+    const pendingItems = queue.filter((item) => ['STAGED', 'IDLE', 'FAILED'].includes(item.status));
     if (pendingItems.length === 0) {
       setError('No pending files to process in the queue.');
       return;
@@ -397,17 +491,16 @@ export default function UploadDocs() {
         try {
           await processItem(item, targetKbId);
         } catch (itemErr) {
-          setQueue((prev) =>
-            prev.map((q) =>
-              q.id === item.id
-                ? { ...q, status: 'FAILED', stage: 'Failed', error: extractErrorMessage(itemErr) }
-                : q
-            )
-          );
+          updateQueueItem(item.id, {
+            status: 'FAILED',
+            stage: 'Failed',
+            progress: 0,
+            error: extractErrorMessage(itemErr),
+          });
         }
       }
 
-      setSuccessMsg('Batch ingestion completed! Review indexed documents in the table below.');
+      setSuccessMsg('Batch dispatch completed! Background pipeline is actively processing and synchronizing status.');
       fetchRecentJobs();
     } catch (err) {
       setError(`Batch launch error: ${extractErrorMessage(err)}`);
@@ -419,12 +512,9 @@ export default function UploadDocs() {
   // Cancel an active job
   const handleCancelJob = async (jobId, queueItemId = null) => {
     try {
-      pollingJobsRef.current.delete(jobId);
       await processingApi.cancelJob(jobId);
       if (queueItemId) {
-        setQueue((prev) =>
-          prev.map((q) => (q.id === queueItemId ? { ...q, status: 'CANCELLED', stage: 'Cancelled' } : q))
-        );
+        updateQueueItem(queueItemId, { status: 'CANCELLED', stage: 'Cancelled', error: null });
       }
       fetchRecentJobs();
     } catch (err) {
@@ -442,9 +532,10 @@ export default function UploadDocs() {
     }
   };
 
-  const idleCount = queue.filter((i) => i.status === 'IDLE').length;
-  const completedCount = queue.filter((i) => i.status === 'COMPLETED' || i.status === 'PENDING_APPROVAL').length;
-  const runningCount = queue.filter((i) => i.status === 'RUNNING' || i.status === 'HASHING' || i.status === 'REGISTERING' || i.status === 'ENQUEUED').length;
+  const stagedCount = queue.filter((i) => i.status === 'STAGED' || i.status === 'IDLE').length;
+  const runningCount = queue.filter((i) => ['RUNNING', 'UPLOADING', 'QUEUED', 'HASHING', 'REGISTERING', 'ENQUEUED'].includes(i.status)).length;
+  const completedCount = queue.filter((i) => ['PENDING_APPROVAL', 'COMPLETED', 'APPROVED'].includes(i.status)).length;
+  const failedCount = queue.filter((i) => ['FAILED', 'REJECTED'].includes(i.status)).length;
 
   return (
     <div style={wrap}>
@@ -671,9 +762,10 @@ export default function UploadDocs() {
                 <span style={{ fontWeight: 700, fontSize: 13, color: '#f1f5f9' }}>
                   Staged Files ({queue.length})
                 </span>
-                {idleCount > 0 && <span style={counterBadge}>{idleCount} Ready</span>}
+                {stagedCount > 0 && <span style={counterBadge}>{stagedCount} Staged</span>}
                 {runningCount > 0 && <span style={{ ...counterBadge, background: 'rgba(99,102,241,0.2)', color: '#818cf8' }}>{runningCount} Running</span>}
-                {completedCount > 0 && <span style={{ ...counterBadge, background: 'rgba(16,185,129,0.2)', color: '#34d399' }}>{completedCount} Done</span>}
+                {completedCount > 0 && <span style={{ ...counterBadge, background: 'rgba(245,158,11,0.2)', color: '#fbbf24' }}>{completedCount} Awaiting Approval</span>}
+                {failedCount > 0 && <span style={{ ...counterBadge, background: 'rgba(239,68,68,0.2)', color: '#f87171' }}>{failedCount} Failed</span>}
               </div>
 
               <div style={{ display: 'flex', gap: 8 }}>
@@ -690,11 +782,11 @@ export default function UploadDocs() {
                 <button
                   type="button"
                   onClick={handleStartBatch}
-                  disabled={isProcessingQueue || idleCount === 0}
+                  disabled={isProcessingQueue || stagedCount === 0}
                   style={{
                     ...primaryActionBtn,
-                    opacity: (isProcessingQueue || idleCount === 0) ? 0.6 : 1,
-                    cursor: (isProcessingQueue || idleCount === 0) ? 'not-allowed' : 'pointer',
+                    opacity: (isProcessingQueue || stagedCount === 0) ? 0.6 : 1,
+                    cursor: (isProcessingQueue || stagedCount === 0) ? 'not-allowed' : 'pointer',
                   }}
                 >
                   {isProcessingQueue ? (
@@ -703,7 +795,7 @@ export default function UploadDocs() {
                     </span>
                   ) : (
                     <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <Play size={13} fill="#fff" /> Start Batch Ingestion ({idleCount})
+                      <Play size={13} fill="#fff" /> Start Batch Ingestion ({stagedCount})
                     </span>
                   )}
                 </button>
@@ -744,9 +836,9 @@ export default function UploadDocs() {
                       <div style={{
                         height: '100%',
                         width: `${item.progress}%`,
-                        background: item.status === 'FAILED'
+                        background: item.status === 'FAILED' || item.status === 'REJECTED'
                           ? '#ef4444'
-                          : item.status === 'COMPLETED'
+                          : item.status === 'COMPLETED' || item.status === 'APPROVED'
                           ? '#10b981'
                           : item.status === 'PENDING_APPROVAL'
                           ? '#f59e0b'
@@ -758,26 +850,34 @@ export default function UploadDocs() {
                   </div>
 
                   {/* Status Badge */}
-                  <div style={{ width: 120, textAlign: 'center' }}>
+                  <div style={{ width: 130, textAlign: 'center' }}>
                     <span style={{
                       fontSize: 10, padding: '3px 8px', borderRadius: 99, fontWeight: 700,
-                      background: item.status === 'COMPLETED'
+                      background: item.status === 'COMPLETED' || item.status === 'APPROVED'
                         ? 'rgba(16,185,129,0.15)'
                         : item.status === 'PENDING_APPROVAL'
                         ? 'rgba(245,158,11,0.15)'
-                        : item.status === 'FAILED'
+                        : item.status === 'FAILED' || item.status === 'REJECTED'
                         ? 'rgba(239,68,68,0.15)'
                         : item.status === 'RUNNING'
                         ? 'rgba(99,102,241,0.15)'
+                        : item.status === 'QUEUED'
+                        ? 'rgba(168,85,247,0.15)'
+                        : item.status === 'UPLOADING'
+                        ? 'rgba(6,182,212,0.15)'
                         : 'rgba(255,255,255,0.05)',
-                      color: item.status === 'COMPLETED'
+                      color: item.status === 'COMPLETED' || item.status === 'APPROVED'
                         ? '#10b981'
                         : item.status === 'PENDING_APPROVAL'
                         ? '#f59e0b'
-                        : item.status === 'FAILED'
+                        : item.status === 'FAILED' || item.status === 'REJECTED'
                         ? '#ef4444'
                         : item.status === 'RUNNING'
                         ? '#a5b4fc'
+                        : item.status === 'QUEUED'
+                        ? '#c084fc'
+                        : item.status === 'UPLOADING'
+                        ? '#22d3ee'
                         : '#94a3b8',
                     }}>
                       {item.status}
@@ -797,7 +897,7 @@ export default function UploadDocs() {
                     )}
                     {item.status === 'FAILED' && (
                       <button
-                        onClick={() => processItem(item, '00000000-0000-0000-0000-000000000001')}
+                        onClick={() => processItem(item, selectedKbId)}
                         title="Retry"
                         style={iconBtn}
                       >

@@ -48,12 +48,12 @@ export function UserLayout({ children }) {
         onNavClick={handleNav}
         nav={NAV}
       />
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <div style={{ flex: 1, minWidth: 0, width: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <TopBar
           role="user"
           pageLabel={currentLabel}
         />
-        <main style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        <main style={{ flex: 1, minWidth: 0, width: '100%', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
           <ErrorBoundary fallbackTitle="User Workspace Error">
             {children || <Outlet />}
           </ErrorBoundary>
