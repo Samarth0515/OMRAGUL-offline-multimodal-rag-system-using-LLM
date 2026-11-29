@@ -159,7 +159,7 @@ public class DocumentController {
             docType = "AUDIO";
         } else if (lowerMime.startsWith("image/") || List.of("png", "jpg", "jpeg", "webp", "bmp", "gif").contains(lowerExt)) {
             docType = "IMAGE";
-        } else if (lowerMime.startsWith("video/") || List.of("mp4", "mov", "avi", "mkv", "webm").contains(lowerExt)) {
+        } else if (lowerMime.startsWith("video/") || List.of("mp4", "mov", "avi", "mkv", "webm", "mpeg", "mpg", "m4v").contains(lowerExt)) {
             docType = "VIDEO";
         } else {
             docType = "TEXT";
@@ -738,7 +738,9 @@ public class DocumentController {
 
         if (!chunkTexts.isEmpty()) {
             // Insert into permanent vector database
-            ragServiceClient.indexChunks(id, doc.getKnowledgeBaseId(), chunkTexts);
+            String filename = doc.getOriginalFilename() != null ? doc.getOriginalFilename() : doc.getName();
+            String sourceType = doc.getDocumentType() != null ? doc.getDocumentType() : "DOCUMENT";
+            ragServiceClient.indexChunks(id, doc.getKnowledgeBaseId(), filename, sourceType, chunkTexts);
         }
 
         UUID adminId = resolveUserId(request);

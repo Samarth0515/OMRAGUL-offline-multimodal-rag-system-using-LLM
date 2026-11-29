@@ -15,8 +15,9 @@ agent_service = AgentService()
 @router.post("/chat", response_model=AgentResponse)
 async def chat(request: AgentRequest):
 
-    response = await agent_service.chat(request.query)
+    result = await agent_service.chat(request.query)
 
     return AgentResponse(
-        response=response
+        response=result.get("response", ""),
+        sources=result.get("sources", [])
     )

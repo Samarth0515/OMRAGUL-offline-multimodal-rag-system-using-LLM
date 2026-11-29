@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes.multimodal_routes import router as multimodal_router
+from app.api.routes.video_routes import router as video_router
 from app.config.settings import settings
 
 
@@ -20,6 +21,8 @@ app.add_middleware(
 )
 
 app.include_router(multimodal_router)
+app.include_router(video_router)
+
 
 
 @app.get("/health")

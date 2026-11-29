@@ -40,7 +40,7 @@ public class MultimodalServiceClientImpl implements MultimodalServiceClient {
     public MultimodalServiceClientImpl(
             @Value("${processing.multimodal-service.url:http://localhost:8003}") String baseUrl,
             @Value("${processing.orchestration.connect-timeout-ms:5000}") int connectTimeoutMs,
-            @Value("${processing.orchestration.read-timeout-ms:30000}") int readTimeoutMs
+            @Value("${processing.orchestration.read-timeout-ms:180000}") int readTimeoutMs
     ) {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
@@ -72,6 +72,8 @@ public class MultimodalServiceClientImpl implements MultimodalServiceClient {
                 return extractImageOcrText(fileBytes, filename);
             } else if (isAudioFormat(mimeType, extension)) {
                 return extractAudioSpeechText(fileBytes, filename);
+            } else if (isVideoFormat(mimeType, extension)) {
+                return extractVideoText(document, fileBytes, filename);
             } else {
                 // Fallback attempt: if mime is unknown, attempt text decode or raise permanent error
                 log.warn("Unrecognized MIME type {} or extension {}, attempting UTF-8 decode", mimeType, extension);
@@ -92,6 +94,14 @@ public class MultimodalServiceClientImpl implements MultimodalServiceClient {
     public List<String> createChunks(String text) {
         if (text == null || text.isBlank()) {
             return Collections.emptyList();
+        }
+
+        // If content already contains explicit segment boundaries (e.g. video fused chunks), preserve them
+        if (text.contains("\n\n---\n\n")) {
+            return java.util.Arrays.stream(text.split("\n\n---\n\n"))
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .toList();
         }
 
         // 1. Try Multimodal chunk API if text length is moderate
@@ -171,6 +181,36 @@ public class MultimodalServiceClientImpl implements MultimodalServiceClient {
         return response.getText();
     }
 
+    private String extractVideoText(DocumentDto document, byte[] fileBytes, String filename) {
+        log.info("Calling Multimodal Service POST /api/v1/multimodal/video/process for {}", filename);
+        MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
+        String mime = document.getMimeType() != null && !document.getMimeType().isBlank()
+                ? document.getMimeType()
+                : "video/mp4";
+        body.add("file", new NamedByteArrayResource(fileBytes, filename, mime));
+        if (document.getId() != null) {
+            body.add("document_id", document.getId().toString());
+        }
+        if (document.getKnowledgeBaseId() != null) {
+            body.add("knowledge_base_id", document.getKnowledgeBaseId().toString());
+        }
+        body.add("filename", filename);
+
+        com.omragul.processing.client.dto.VideoProcessResponseDto response = restClient.post()
+                .uri("/api/v1/multimodal/video/process")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(body)
+                .retrieve()
+                .body(com.omragul.processing.client.dto.VideoProcessResponseDto.class);
+
+        if (response == null || response.getCombinedText() == null || response.getCombinedText().isBlank()) {
+            throw new PermanentProcessingException("EMPTY_VIDEO_CONTENT", "No multimodal content could be extracted from video: " + filename);
+        }
+        log.info("Successfully processed video {}: {} frames, {} chunks, vision={}",
+                filename, response.getFramesExtracted(), response.getChunkTexts() != null ? response.getChunkTexts().size() : 0, response.getVisionStatus());
+        return response.getCombinedText();
+    }
+
     private byte[] loadDocumentBytes(DocumentDto document) {
         String pathStr = document.getStoragePath();
         File file = null;
@@ -234,6 +274,12 @@ public class MultimodalServiceClientImpl implements MultimodalServiceClient {
     private boolean isAudioFormat(String mime, String ext) {
         return mime.startsWith("audio/") || ext.equals(".wav") || ext.equals(".mp3")
                 || ext.equals(".m4a") || ext.equals(".ogg");
+    }
+
+    private boolean isVideoFormat(String mime, String ext) {
+        return mime.startsWith("video/") || ext.equals(".mp4") || ext.equals(".mov")
+                || ext.equals(".avi") || ext.equals(".mkv") || ext.equals(".webm")
+                || ext.equals(".mpeg") || ext.equals(".mpg") || ext.equals(".m4v");
     }
 
     private List<String> chunkLocally(String text, int chunkSize, int chunkOverlap) {

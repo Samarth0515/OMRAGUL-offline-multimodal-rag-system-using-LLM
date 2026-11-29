@@ -36,11 +36,17 @@ public class RagServiceClientImpl implements RagServiceClient {
 
     @Override
     public int indexChunks(UUID documentId, UUID knowledgeBaseId, List<String> chunks) {
+        return indexChunks(documentId, knowledgeBaseId, null, null, chunks);
+    }
+
+    @Override
+    public int indexChunks(UUID documentId, UUID knowledgeBaseId, String filename, String sourceType, List<String> chunks) {
         if (chunks == null || chunks.isEmpty()) {
             return 0;
         }
 
-        log.info("Indexing {} approved chunks into permanent RAG vector store for document: {}", chunks.size(), documentId);
+        log.info("Indexing {} approved chunks into permanent RAG vector store for document: {} (filename: {}, type: {})",
+                chunks.size(), documentId, filename, sourceType);
 
         List<Map<String, Object>> chunkPayload = new ArrayList<>();
         for (int i = 0; i < chunks.size(); i++) {
@@ -50,6 +56,12 @@ public class RagServiceClientImpl implements RagServiceClient {
             chunkMap.put("chunk_index", i);
             if (knowledgeBaseId != null) {
                 chunkMap.put("knowledge_base_id", knowledgeBaseId.toString());
+            }
+            if (filename != null && !filename.isBlank()) {
+                chunkMap.put("filename", filename);
+            }
+            if (sourceType != null && !sourceType.isBlank()) {
+                chunkMap.put("source_type", sourceType);
             }
             chunkPayload.add(chunkMap);
         }

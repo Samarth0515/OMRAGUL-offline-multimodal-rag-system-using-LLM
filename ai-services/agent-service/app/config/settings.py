@@ -9,15 +9,16 @@ class Settings(BaseSettings):
     HOST: str = "0.0.0.0"
     PORT: int = 8000
 
-    OLLAMA_BASE_URL: str
-    OLLAMA_MODEL: str
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+    OLLAMA_MODEL: str = "qwen2.5:0.5b"
 
-    RAG_SERVICE_URL: str
-    MULTIMODAL_SERVICE_URL: str
+    RAG_SERVICE_URL: str = "http://localhost:8002"
+    MULTIMODAL_SERVICE_URL: str = "http://localhost:8003"
 
     model_config = SettingsConfigDict(
         env_file=".env",
-        env_file_encoding="utf-8"
+        env_file_encoding="utf-8",
+        extra="ignore"
     )
 
 
