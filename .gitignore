@@ -222,8 +222,15 @@ backend/knowledge-service/storage/
 # Generated document metadata and vector database data
 documents.json
 
-# other files
+
+# Documentation and implementation reports
 /docs/
+
+# Local development scripts
 /scripts/
+
+# Temporary development files
+/scratch/
+
+# Runtime storage and FAISS indexes
 /storage/
-/tests/
