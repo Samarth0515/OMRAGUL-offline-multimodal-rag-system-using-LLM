@@ -111,7 +111,18 @@ public class JwtServiceImpl implements JwtService {
 
     @Override
     public String generateAccessToken(User user, java.util.Collection<String> permissions, String selectedRole) {
+        List<String> roles = user.getUserRoles() == null ? List.of() : user.getUserRoles()
+                .stream()
+                .map(UserRole::getRole)
+                .filter(java.util.Objects::nonNull)
+                .map(role -> role.getRoleName().name())
+                .toList();
 
+        return generateAccessToken(user, roles, permissions, selectedRole);
+    }
+
+    @Override
+    public String generateAccessToken(User user, java.util.Collection<String> roles, java.util.Collection<String> permissions, String selectedRole) {
         Instant now = Instant.now();
 
         Instant expiration = now.plus(
@@ -119,11 +130,10 @@ public class JwtServiceImpl implements JwtService {
                 ChronoUnit.MINUTES
         );
 
-        List<String> roles = user.getUserRoles() == null ? List.of() : user.getUserRoles()
-                .stream()
-                .map(UserRole::getRole)
+        List<String> rolesList = roles == null ? List.of() : roles.stream()
                 .filter(java.util.Objects::nonNull)
-                .map(role -> role.getRoleName().name())
+                .map(r -> r.toUpperCase().replace("ROLE_", ""))
+                .distinct()
                 .toList();
 
         List<String> permsList = permissions == null ? List.of() : new java.util.ArrayList<>(permissions);
@@ -133,7 +143,7 @@ public class JwtServiceImpl implements JwtService {
                 .issuer(issuer)
                 .claim("username", user.getUsername())
                 .claim("email", user.getEmail())
-                .claim("roles", roles)
+                .claim("roles", rolesList)
                 .claim("permissions", permsList)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiration));

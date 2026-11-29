@@ -210,6 +210,12 @@ public class DocumentController {
 
         String storedFilename = originalFilename.replaceAll("\\s+", "_");
 
+        // Check authority
+        String rolesHeader = request != null ? request.getHeader("X-User-Roles") : null;
+        if (rolesHeader == null || (!rolesHeader.toUpperCase().contains("CONTROLLER") && !rolesHeader.toUpperCase().contains("ADMIN"))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized: Controller or Admin authority required to upload documents");
+        }
+
         // Resolve ownerId
         UUID resolvedOwnerId = ownerId;
         if (resolvedOwnerId == null && request != null) {
@@ -221,7 +227,7 @@ public class DocumentController {
             }
         }
         if (resolvedOwnerId == null) {
-            resolvedOwnerId = UUID.fromString("71d7427c-bc80-46d9-a3fb-e5ee7d21f915");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Unauthorized: Owner ID or authenticated user is required");
         }
 
         Document doc = new Document();
@@ -1045,11 +1051,11 @@ public class DocumentController {
     }
 
     private UUID resolveUserId(HttpServletRequest request) {
-        String xUserId = request.getHeader("X-User-Id");
+        String xUserId = request != null ? request.getHeader("X-User-Id") : null;
         if (xUserId != null && !xUserId.isBlank()) {
             try { return UUID.fromString(xUserId.trim()); } catch (IllegalArgumentException ignored) {}
         }
-        return UUID.fromString("71d7427c-bc80-46d9-a3fb-e5ee7d21f915");
+        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Unauthorized: Authentication required");
     }
 
     private UUID resolveUserIdQuietly(HttpServletRequest request) {

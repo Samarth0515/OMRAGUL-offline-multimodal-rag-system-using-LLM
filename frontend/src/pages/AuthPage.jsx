@@ -96,7 +96,7 @@ export default function AuthPage({ initialView = 'login' }) {
         selectedRole: selectedRole,
       });
 
-      const effectiveRole = String(result?.role || selectedRole || 'user').toLowerCase().replace(/^role_/, '');
+      const effectiveRole = String(result?.role || 'user').toLowerCase().replace(/^role_/, '');
       const defaultRoutes = {
         admin: '/admin/dashboard',
         controller: '/controller/dashboard',

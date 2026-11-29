@@ -429,9 +429,49 @@ export default function UserManagement() {
                 borderRadius: 8,
               }}
             >
-              <table style={{ width: '100%', minWidth: 1080, borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
+              <style>{`
+                .um-table {
+                  width: 100%;
+                  min-width: 1080px;
+                  border-collapse: collapse;
+                  text-align: left;
+                  font-size: 13px;
+                }
+                .um-table-header-row th {
+                  background: #11111a;
+                  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+                  color: #94a3b8;
+                  font-size: 11px;
+                  text-transform: uppercase;
+                  letter-spacing: 0.05em;
+                }
+                .um-sticky-actions-header {
+                  position: sticky;
+                  right: 0;
+                  z-index: 2;
+                  background: #11111a !important;
+                  box-shadow: -4px 0 8px rgba(0, 0, 0, 0.4);
+                }
+                .um-table-row td {
+                  background: #0d0d15;
+                  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+                  transition: background 0.15s ease;
+                }
+                .um-table-row:hover td {
+                  background: #171824 !important;
+                }
+                .um-sticky-actions-cell {
+                  position: sticky;
+                  right: 0;
+                  z-index: 1;
+                  background: #0d0d15;
+                  box-shadow: -4px 0 8px rgba(0, 0, 0, 0.4);
+                  transition: background 0.15s ease;
+                }
+              `}</style>
+              <table className="um-table">
                 <thead>
-                  <tr style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.08)', color: '#94a3b8', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  <tr className="um-table-header-row">
                     <th style={{ padding: '12px 14px', width: 110 }}>User ID</th>
                     <th style={{ padding: '12px 14px', width: 150, cursor: 'pointer' }} onClick={() => toggleSort('fullName')}>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -456,14 +496,9 @@ export default function UserManagement() {
                         Account Created <ArrowUpDown size={11} />
                       </span>
                     </th>
-                    <th style={{
+                    <th className="um-sticky-actions-header" style={{
                       padding: '12px 14px',
                       textAlign: 'right',
-                      position: 'sticky',
-                      right: 0,
-                      background: '#0d0d17',
-                      zIndex: 2,
-                      boxShadow: '-4px 0 8px rgba(0,0,0,0.4)',
                       width: 220,
                       minWidth: 220,
                     }}>
@@ -478,12 +513,7 @@ export default function UserManagement() {
                     return (
                       <tr
                         key={u.id}
-                        style={{
-                          borderBottom: '1px solid rgba(255, 255, 255, 0.04)',
-                          transition: 'background 0.15s ease',
-                        }}
-                        onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(255, 255, 255, 0.02)')}
-                        onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                        className="um-table-row"
                       >
                         <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
                           <button
@@ -585,14 +615,9 @@ export default function UserManagement() {
                         <td style={{ padding: '12px 14px', color: '#94a3b8', fontSize: 12, whiteSpace: 'nowrap' }}>
                           {formatTimestamp(u.createdAt)}
                         </td>
-                        <td style={{
+                        <td className="um-sticky-actions-cell" style={{
                           padding: '12px 14px',
                           textAlign: 'right',
-                          position: 'sticky',
-                          right: 0,
-                          background: '#0d0d17',
-                          zIndex: 1,
-                          boxShadow: '-4px 0 8px rgba(0,0,0,0.4)',
                           width: 220,
                           minWidth: 220,
                           whiteSpace: 'nowrap',

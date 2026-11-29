@@ -1,5 +1,6 @@
 package com.omragul.identity.dto.request.auth;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import jakarta.validation.constraints.NotBlank;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -16,5 +17,6 @@ public class LoginRequestDto {
     @NotBlank(message = "Password is required")
     private String password;
 
+    @JsonAlias({"selectedRole", "selected_role"})
     private String selectedRole;
 }

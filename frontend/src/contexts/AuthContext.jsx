@@ -39,29 +39,40 @@ export function normalizeRoles(rolesInput) {
 }
 
 /**
- * Derives the active workspace role strictly from verified backend JWT claims or user entity.
- * Priority given to explicitly selected role / token claim, then fallback to normalized roles.
+ * Derives the active workspace role strictly from verified backend JWT claims or verified user entity.
+ * Priority given to requested role context IF AND ONLY IF verified assigned roles authorize it.
+ * Lower-privileged accounts can NEVER inherit or assume higher privileges.
  */
-function resolveRole(claims, userObject, explicitRole) {
-  if (explicitRole) {
-    const norm = String(explicitRole).toUpperCase().replace(/^ROLE_/, '');
-    if (norm === 'ADMIN') return 'admin';
-    if (norm === 'CONTROLLER') return 'controller';
-    if (norm === 'USER') return 'user';
-  }
-  const claimRole = claims?.selected_role || claims?.selectedRole;
-  if (claimRole) {
-    const norm = String(claimRole).toUpperCase().replace(/^ROLE_/, '');
-    if (norm === 'ADMIN') return 'admin';
-    if (norm === 'CONTROLLER') return 'controller';
-    if (norm === 'USER') return 'user';
-  }
-  const rolesList = claims?.roles || userObject?.roles || [];
-  const normalized = normalizeRoles(rolesList);
+export function resolveRole(claims, userObject, requestedRole) {
+  // 1. Authoritative verified roles from signed JWT or verified user entity
+  const rawRoles = claims?.roles || userObject?.roles || [];
+  const verifiedRoles = normalizeRoles(rawRoles);
 
-  if (normalized.includes('ADMIN')) return 'admin';
-  if (normalized.includes('CONTROLLER')) return 'controller';
-  if (normalized.includes('USER')) return 'user';
+  const hasAdmin = verifiedRoles.includes('ADMIN');
+  const hasController = verifiedRoles.includes('CONTROLLER');
+  const hasUser = verifiedRoles.includes('USER');
+
+  // 2. Validate candidate requested role against assigned authorities
+  const candidate = (requestedRole || claims?.selected_role || claims?.selectedRole || '')
+    .toString()
+    .toUpperCase()
+    .replace(/^ROLE_/, '')
+    .trim();
+
+  if (candidate === 'ADMIN' && hasAdmin) {
+    return 'admin';
+  }
+  if (candidate === 'CONTROLLER' && (hasAdmin || hasController)) {
+    return 'controller';
+  }
+  if (candidate === 'USER' && (hasAdmin || hasController || hasUser)) {
+    return 'user';
+  }
+
+  // 3. Fallback: highest authorized role strictly according to assigned authorities
+  if (hasAdmin) return 'admin';
+  if (hasController) return 'controller';
+  if (hasUser) return 'user';
 
   return 'user';
 }
@@ -76,10 +87,15 @@ function getInitialAuthState() {
       const claims = parseJwt(storedToken);
       const isExpired = claims?.exp && claims.exp * 1000 < Date.now();
 
-      if (!isExpired) {
+      if (!isExpired && claims) {
         const parsedUser = storedUser ? JSON.parse(storedUser) : null;
         const resolvedRole = resolveRole(claims, parsedUser, storedSelectedRole);
         const permissions = Array.isArray(claims?.permissions) ? claims.permissions : [];
+
+        // Synchronize storage with verified role to prevent stale manipulation
+        localStorage.setItem('omragul_role', resolvedRole);
+        localStorage.setItem('omragul_selected_role', resolvedRole);
+        localStorage.setItem('omnirag_role', resolvedRole);
 
         return {
           user: parsedUser,

@@ -55,7 +55,7 @@ public class KnowledgeBaseController {
                 } catch (IllegalArgumentException ignored) {}
             }
         }
-        return UUID.fromString("71d7427c-bc80-46d9-a3fb-e5ee7d21f915");
+        throw new org.springframework.web.server.ResponseStatusException(HttpStatus.UNAUTHORIZED, "Unauthorized: Authentication required");
     }
 
     private String resolveUserRoles(HttpServletRequest request) {
@@ -65,7 +65,15 @@ public class KnowledgeBaseController {
                 return roles;
             }
         }
-        return "ROLE_ADMIN,ROLE_CONTROLLER,ROLE_USER";
+        return "";
+    }
+
+    private void validateControllerOrAdminAuthority(HttpServletRequest request) {
+        String roles = resolveUserRoles(request);
+        if (roles.toUpperCase().contains("CONTROLLER") || roles.toUpperCase().contains("ADMIN")) {
+            return;
+        }
+        throw new org.springframework.web.server.ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Controller or Admin authority required");
     }
 
     // =========================================================
@@ -79,6 +87,7 @@ public class KnowledgeBaseController {
             @RequestHeader(value = "X-User-Id", required = false) UUID headerUserId,
             HttpServletRequest request
     ) {
+        validateControllerOrAdminAuthority(request);
         UUID userId = resolveUserId(request, headerUserId);
         KnowledgeBaseCreateRequest dto = requestDto != null ? requestDto : new KnowledgeBaseCreateRequest();
         KnowledgeBaseResponse response = knowledgeBaseService.createFromDto(dto, userId);
@@ -140,6 +149,7 @@ public class KnowledgeBaseController {
             @RequestHeader(value = "X-User-Id", required = false) UUID headerUserId,
             HttpServletRequest request
     ) {
+        validateControllerOrAdminAuthority(request);
         UUID userId = resolveUserId(request, headerUserId);
         KnowledgeBase updated;
         if (requestDto != null) {
@@ -158,6 +168,7 @@ public class KnowledgeBaseController {
             @RequestHeader(value = "X-User-Id", required = false) UUID headerUserId,
             HttpServletRequest request
     ) {
+        validateControllerOrAdminAuthority(request);
         UUID userId = resolveUserId(request, headerUserId);
         KnowledgeBase updated = knowledgeBaseService.updateFromDto(id, requestDto, userId);
         return ResponseEntity.ok(knowledgeBaseService.getKnowledgeBaseResponseWithStats(updated));
@@ -174,6 +185,7 @@ public class KnowledgeBaseController {
             @RequestHeader(value = "X-User-Id", required = false) UUID headerUserId,
             HttpServletRequest request
     ) {
+        validateControllerOrAdminAuthority(request);
         UUID userId = resolveUserId(request, headerUserId);
         KnowledgeBase archived = knowledgeBaseService.archive(id, userId);
         return ResponseEntity.ok(knowledgeBaseService.getKnowledgeBaseResponseWithStats(archived));
@@ -191,15 +203,22 @@ public class KnowledgeBaseController {
 
     @PostMapping("/{id}/restore")
     @Operation(summary = "Restore archived knowledge base")
-    public ResponseEntity<KnowledgeBaseResponse> restorePost(@PathVariable UUID id) {
+    public ResponseEntity<KnowledgeBaseResponse> restorePost(
+            @PathVariable UUID id,
+            HttpServletRequest request
+    ) {
+        validateControllerOrAdminAuthority(request);
         KnowledgeBase restored = knowledgeBaseService.restore(id);
         return ResponseEntity.ok(knowledgeBaseService.getKnowledgeBaseResponseWithStats(restored));
     }
 
     @PatchMapping("/{id}/restore")
     @Operation(summary = "Restore archived knowledge base (PATCH alias)")
-    public ResponseEntity<KnowledgeBaseResponse> restorePatch(@PathVariable UUID id) {
-        return restorePost(id);
+    public ResponseEntity<KnowledgeBaseResponse> restorePatch(
+            @PathVariable UUID id,
+            HttpServletRequest request
+    ) {
+        return restorePost(id, request);
     }
 
     // =========================================================
@@ -213,6 +232,7 @@ public class KnowledgeBaseController {
             @RequestHeader(value = "X-User-Id", required = false) UUID headerUserId,
             HttpServletRequest request
     ) {
+        validateControllerOrAdminAuthority(request);
         UUID userId = resolveUserId(request, headerUserId);
         KnowledgeBase deleted = knowledgeBaseService.delete(id, userId);
         return ResponseEntity.ok(KnowledgeBaseMapper.toResponse(deleted));
@@ -260,6 +280,7 @@ public class KnowledgeBaseController {
             @RequestHeader(value = "X-User-Id", required = false) UUID headerUserId,
             HttpServletRequest request
     ) {
+        validateControllerOrAdminAuthority(request);
         UUID grantedBy = resolveUserId(request, headerUserId);
         KnowledgeBasePermissionResponse created = knowledgeBaseService.addPermission(id, requestDto, grantedBy);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
@@ -269,8 +290,10 @@ public class KnowledgeBaseController {
     @Operation(summary = "Revoke knowledge base permission")
     public ResponseEntity<Void> removePermission(
             @PathVariable UUID id,
-            @PathVariable UUID permId
+            @PathVariable UUID permId,
+            HttpServletRequest request
     ) {
+        validateControllerOrAdminAuthority(request);
         boolean removed = knowledgeBaseService.removePermission(permId);
         return removed ? ResponseEntity.noContent().build() : ResponseEntity.notFound().build();
     }
