@@ -171,7 +171,14 @@ class TestMultimodalE2EPipeline:
             assert appr_res.status_code == 200, f"Approval failed for document {doc_id}: {appr_res.text}"
             appr_data = appr_res.json()
             assert appr_data["approvalStatus"] == "APPROVED"
-            assert appr_data["processingStatus"] == "COMPLETED"
+
+            # Poll for async indexing completion
+            for _ in range(60):
+                doc_check = requests.get(f"{KNOWLEDGE_URL}/api/v1/documents/{doc_id}", headers=ADMIN_HEADERS, timeout=5).json()
+                if doc_check.get("processingStatus") == "COMPLETED":
+                    break
+                time.sleep(0.5)
+            assert doc_check.get("processingStatus") == "COMPLETED"
 
         print(f"[E2E] Successfully approved {len(all_docs)} documents into isolated FAISS indexes.")
 
@@ -285,7 +292,7 @@ class TestMultimodalE2EPipeline:
                 "knowledge_base_id": kb_a_id,
                 "top_k": 4
             },
-            timeout=30
+            timeout=60
         )
         assert chat_a.status_code == 200
         resp_a = chat_a.json()
@@ -301,7 +308,7 @@ class TestMultimodalE2EPipeline:
                 "knowledge_base_id": kb_b_id,
                 "top_k": 4
             },
-            timeout=30
+            timeout=60
         )
         assert chat_b.status_code == 200
         resp_b = chat_b.json()

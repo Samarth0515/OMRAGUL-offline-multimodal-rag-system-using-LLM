@@ -230,7 +230,7 @@ export default function ChatPage() {
     } finally {
       setIsTyping(false);
     }
-  }, [input, attachment, conversationId, persistConversation]);
+  }, [input, attachment, conversationId, persistConversation, selectedKbId, selectedModality]);
 
   // Voice recording handlers
   const startRecording = async () => {

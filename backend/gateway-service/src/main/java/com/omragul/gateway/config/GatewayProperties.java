@@ -45,7 +45,7 @@ public class GatewayProperties {
     @Setter
     public static class Http {
         private int connectTimeoutMs = 5000;
-        private int readTimeoutMs = 30000;
+        private int readTimeoutMs = 60000;
     }
 
     @Getter

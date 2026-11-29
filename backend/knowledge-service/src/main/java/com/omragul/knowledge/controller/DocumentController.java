@@ -50,6 +50,7 @@ public class DocumentController {
     private final com.omragul.knowledge.repository.DocumentApprovalAuditRepository approvalAuditRepository;
     private final com.omragul.knowledge.client.RagServiceClient ragServiceClient;
     private final com.omragul.knowledge.repository.KnowledgeBaseRepository knowledgeBaseRepository;
+    private final com.omragul.knowledge.service.DocumentIndexingService documentIndexingService;
 
     public DocumentController(
             DocumentService documentService,
@@ -57,7 +58,8 @@ public class DocumentController {
             com.omragul.knowledge.repository.TemporaryDocumentChunkRepository tempChunkRepository,
             com.omragul.knowledge.repository.DocumentApprovalAuditRepository approvalAuditRepository,
             com.omragul.knowledge.client.RagServiceClient ragServiceClient,
-            com.omragul.knowledge.repository.KnowledgeBaseRepository knowledgeBaseRepository
+            com.omragul.knowledge.repository.KnowledgeBaseRepository knowledgeBaseRepository,
+            com.omragul.knowledge.service.DocumentIndexingService documentIndexingService
     ) {
         this.documentService = documentService;
         this.documentRepository = documentRepository;
@@ -65,6 +67,7 @@ public class DocumentController {
         this.approvalAuditRepository = approvalAuditRepository;
         this.ragServiceClient = ragServiceClient;
         this.knowledgeBaseRepository = knowledgeBaseRepository;
+        this.documentIndexingService = documentIndexingService;
     }
 
     // =========================================================
@@ -769,7 +772,7 @@ public class DocumentController {
 
     @Transactional
     @PostMapping("/{id}/approve")
-    @Operation(summary = "Admin approve document", description = "Approves a document, inserts embeddings into permanent vector store, records approval audit")
+    @Operation(summary = "Admin approve document", description = "Approves a document, inserts embeddings into permanent vector store asynchronously, records approval audit")
     public ResponseEntity<DocumentResponse> approveDocument(
             @PathVariable UUID id,
             HttpServletRequest request
@@ -778,6 +781,19 @@ public class DocumentController {
 
         Document doc = documentService.getById(id);
         if ("APPROVED".equalsIgnoreCase(doc.getApprovalStatus())) {
+            // If already approved but indexing previously failed, allow re-dispatch
+            if (doc.getProcessingStatus() == Document.ProcessingStatus.FAILED) {
+                var tempChunks = tempChunkRepository.findByDocumentIdOrderByChunkIndexAsc(id);
+                List<String> chunkTexts = tempChunks.stream().map(com.omragul.knowledge.entity.TemporaryDocumentChunk::getChunkText).toList();
+                if (!chunkTexts.isEmpty()) {
+                    String filename = doc.getOriginalFilename() != null ? doc.getOriginalFilename() : doc.getName();
+                    String sourceType = doc.getDocumentType() != null ? doc.getDocumentType() : "DOCUMENT";
+                    doc.setProcessingStatus(Document.ProcessingStatus.PROCESSING);
+                    Document updated = documentService.update(id, doc);
+                    documentIndexingService.indexApprovedDocumentAsync(id, doc.getKnowledgeBaseId(), filename, sourceType, chunkTexts);
+                    return ResponseEntity.ok(DocumentMapper.toResponse(updated));
+                }
+            }
             return ResponseEntity.ok(DocumentMapper.toResponse(doc));
         }
 
@@ -791,14 +807,9 @@ public class DocumentController {
             );
         }
 
-        // Insert into permanent vector database
-        String filename = doc.getOriginalFilename() != null ? doc.getOriginalFilename() : doc.getName();
-        String sourceType = doc.getDocumentType() != null ? doc.getDocumentType() : "DOCUMENT";
-        ragServiceClient.indexChunks(id, doc.getKnowledgeBaseId(), filename, sourceType, chunkTexts);
-
         UUID adminId = resolveUserId(request);
         doc.setApprovalStatus("APPROVED");
-        doc.setProcessingStatus(Document.ProcessingStatus.COMPLETED);
+        doc.setProcessingStatus(Document.ProcessingStatus.PROCESSING);
         Document updated = documentService.update(id, doc);
 
         // Record audit
@@ -810,6 +821,40 @@ public class DocumentController {
                 .build();
         approvalAuditRepository.save(audit);
 
+        // Dispatch background vector indexing decoupled from HTTP request
+        String filename = doc.getOriginalFilename() != null ? doc.getOriginalFilename() : doc.getName();
+        String sourceType = doc.getDocumentType() != null ? doc.getDocumentType() : "DOCUMENT";
+        documentIndexingService.indexApprovedDocumentAsync(id, doc.getKnowledgeBaseId(), filename, sourceType, chunkTexts);
+
+        return ResponseEntity.ok(DocumentMapper.toResponse(updated));
+    }
+
+    @Transactional
+    @PostMapping("/{id}/retry-indexing")
+    @Operation(summary = "Retry indexing for approved document", description = "Re-indexes an approved document whose vector insertion previously failed")
+    public ResponseEntity<DocumentResponse> retryIndexing(
+            @PathVariable UUID id,
+            HttpServletRequest request
+    ) {
+        validateAdminAuthority(request);
+        Document doc = documentService.getById(id);
+        if (!"APPROVED".equalsIgnoreCase(doc.getApprovalStatus())) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Document is not approved; only approved documents can be indexed."
+            );
+        }
+        var tempChunks = tempChunkRepository.findByDocumentIdOrderByChunkIndexAsc(id);
+        List<String> chunkTexts = tempChunks.stream().map(com.omragul.knowledge.entity.TemporaryDocumentChunk::getChunkText).toList();
+        if (chunkTexts.isEmpty()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "No temporary chunks found to index for document: " + id
+            );
+        }
+        String filename = doc.getOriginalFilename() != null ? doc.getOriginalFilename() : doc.getName();
+        String sourceType = doc.getDocumentType() != null ? doc.getDocumentType() : "DOCUMENT";
+        doc.setProcessingStatus(Document.ProcessingStatus.PROCESSING);
+        Document updated = documentService.update(id, doc);
+        documentIndexingService.indexApprovedDocumentAsync(id, doc.getKnowledgeBaseId(), filename, sourceType, chunkTexts);
         return ResponseEntity.ok(DocumentMapper.toResponse(updated));
     }
 

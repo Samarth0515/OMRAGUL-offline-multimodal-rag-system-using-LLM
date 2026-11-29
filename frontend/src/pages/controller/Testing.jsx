@@ -319,6 +319,11 @@ export default function Testing() {
                   background: 'rgba(16,185,129,0.15)', color: '#10b981',
                 }}>
                   Latency: {latencyMs} ms
+                  {results?.raw?.embedding_latency_ms !== undefined && (
+                    <span style={{ color: '#94a3b8', fontWeight: 500, marginLeft: 4 }}>
+                      (Embed: {results.raw.embedding_latency_ms}ms | FAISS: {results.raw.search_latency_ms}ms)
+                    </span>
+                  )}
                 </span>
               </div>
             )}
@@ -339,12 +344,14 @@ export default function Testing() {
                   ) : (
                     results.chunks.map((chunk, i) => {
                       const score = chunk.score || chunk.similarity || chunk.distance;
-                      const text = chunk.content || chunk.text || chunk.chunk_text || JSON.stringify(chunk);
+                      const text = chunk.text || chunk.content || chunk.chunk_text || (chunk.document && (chunk.document.text || chunk.document.content)) || JSON.stringify(chunk);
+                      const docName = chunk.source_filename || chunk.metadata?.document_name || (chunk.document && (chunk.document.filename || chunk.document.name || chunk.document.original_filename));
+                      const modality = chunk.modality || (chunk.document && (chunk.document.modality || chunk.document.source_type));
                       return (
                         <div key={i} style={chunkCard}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                             <span style={{ fontWeight: 700, fontSize: 12, color: '#a5b4fc' }}>
-                              Chunk #{i + 1} {chunk.metadata?.document_name && `· ${chunk.metadata.document_name}`}
+                              Chunk #{i + 1} {modality && `[${modality}] `}{docName && `· ${docName}`}
                             </span>
                             {score !== undefined && (
                               <span style={{ fontSize: 11, color: '#10b981', fontWeight: 600 }}>
