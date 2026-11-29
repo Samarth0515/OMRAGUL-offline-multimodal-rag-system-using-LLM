@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Gem, LogOut, ChevronLeft, ChevronRight, Search, Bell,
   CheckCheck, Clock,
@@ -34,8 +35,17 @@ export function SidebarShell({
   nav,
 }) {
   const { logout } = useAuth();
+  const navigate = useNavigate();
   const theme = ROLE_CONFIG[role] || ROLE_CONFIG.user;
   const w = collapsed ? 62 : 230;
+
+  const handleSidebarLogout = async () => {
+    try {
+      await logout();
+    } finally {
+      navigate('/login', { replace: true });
+    }
+  };
 
   return (
     <aside style={{
@@ -166,7 +176,7 @@ export function SidebarShell({
       <div style={{ padding: '10px 8px', borderTop: '1px solid var(--border, rgba(255,255,255,0.07))' }}>
         <button
           type="button"
-          onClick={logout}
+          onClick={handleSidebarLogout}
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -195,12 +205,22 @@ export function SidebarShell({
 
 export function TopBar({ role, pageLabel }) {
   const { user, logout } = useAuth();
+  const navigate = useNavigate();
   const { unreadCount, notifications, isOpen, toggleDropdown, setIsOpen, markAsRead, markAllAsRead } = useNotifications();
   const theme = ROLE_CONFIG[role] || ROLE_CONFIG.user;
 
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const notifRef = useRef(null);
   const profileRef = useRef(null);
+
+  const handleTopBarLogout = async () => {
+    setProfileDropdownOpen(false);
+    try {
+      await logout();
+    } finally {
+      navigate('/login', { replace: true });
+    }
+  };
 
   useEffect(() => {
     const handleOutside = (e) => {
@@ -488,10 +508,7 @@ export function TopBar({ role, pageLabel }) {
 
             <button
               type="button"
-              onClick={() => {
-                setProfileDropdownOpen(false);
-                logout();
-              }}
+              onClick={handleTopBarLogout}
               style={{
                 display: 'flex',
                 alignItems: 'center',

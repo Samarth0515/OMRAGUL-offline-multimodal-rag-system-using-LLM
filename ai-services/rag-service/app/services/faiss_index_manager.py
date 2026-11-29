@@ -38,7 +38,7 @@ class FaissIndexManager:
         self.base_dir = base_dir or resolve_storage_base_dir()
         os.makedirs(self.base_dir, exist_ok=True)
         self._indexes: Dict[str, VectorStore] = {}
-        self._manager_lock = threading.Lock()
+        self._manager_lock = threading.RLock()
         logger.info("Initialized FaissIndexManager with base directory: %s", self.base_dir)
 
     def get_or_create_index(self, knowledge_base_id: Optional[str] = None) -> VectorStore:

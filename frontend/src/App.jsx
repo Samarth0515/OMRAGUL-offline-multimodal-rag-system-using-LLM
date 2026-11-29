@@ -66,7 +66,7 @@ export default function App() {
             <Route
               path="/controller"
               element={
-                <ProtectedRoute allowedRoles={['controller', 'admin']}>
+                <ProtectedRoute allowedRoles={['controller']}>
                   <ControllerLayout />
                 </ProtectedRoute>
               }
@@ -85,7 +85,7 @@ export default function App() {
             <Route
               path="/user"
               element={
-                <ProtectedRoute allowedRoles={['user', 'controller', 'admin']}>
+                <ProtectedRoute allowedRoles={['user']}>
                   <UserLayout />
                 </ProtectedRoute>
               }

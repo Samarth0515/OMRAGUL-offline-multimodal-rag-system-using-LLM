@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { documentApi } from '../../api/services/documentApi';
 import { extractErrorMessage } from '../../api/client';
+import { EvidenceViewer } from '../../components/EvidenceViewer';
 
 export default function RequestApproval() {
   const [documents, setDocuments] = useState([]);
@@ -334,108 +335,13 @@ export default function RequestApproval() {
         )}
       </div>
 
-      {/* VIEW EVIDENCE PREVIEW MODAL */}
+      {/* REUSABLE MODALITY-AWARE EVIDENCE PREVIEW VIEWER */}
       {viewingDoc && (
-        <div style={modalOverlay} onClick={() => setViewingDoc(null)}>
-          <div style={modalContent} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: 14, marginBottom: 16 }}>
-              <div>
-                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#f8fafc' }}>
-                  Document Preview: {viewingDoc.name || viewingDoc.originalFilename}
-                </h3>
-                <span style={{ fontSize: 11, color: '#94a3b8' }}>
-                  ID: {viewingDoc.id} · Type: {viewingDoc.documentType || 'TEXT'}
-                </span>
-              </div>
-              <button onClick={() => setViewingDoc(null)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <div style={{ maxHeight: '60vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div style={{ background: 'rgba(255,255,255,0.02)', padding: 14, borderRadius: 10, border: '1px solid rgba(255,255,255,0.06)', fontSize: 12, display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10 }}>
-                <div><span style={{ color: '#64748b' }}>Original Filename:</span> <strong style={{ color: '#f1f5f9' }}>{viewingDoc.originalFilename || viewingDoc.name}</strong></div>
-                <div><span style={{ color: '#64748b' }}>MIME Type:</span> <strong style={{ color: '#f1f5f9' }}>{viewingDoc.mimeType || 'Unknown'}</strong></div>
-                <div><span style={{ color: '#64748b' }}>File Size:</span> <strong style={{ color: '#f1f5f9' }}>{viewingDoc.fileSizeBytes ? `${(viewingDoc.fileSizeBytes / 1024).toFixed(1)} KB` : 'N/A'}</strong></div>
-                <div><span style={{ color: '#64748b' }}>Current Approval Status:</span> <strong style={{ color: '#f59e0b' }}>{viewingDoc.approvalStatus || 'PENDING_APPROVAL'}</strong></div>
-              </div>
-
-              {/* Secure Stream Preview */}
-              <div style={{ background: '#020204', padding: 16, borderRadius: 10, border: '1px solid rgba(255,255,255,0.08)', textAlign: 'center' }}>
-                {viewingDoc.documentType === 'IMAGE' || viewingDoc.mimeType?.startsWith('image/') ? (
-                  <img
-                    src={documentApi.getDocumentFileUrl(viewingDoc.id)}
-                    alt={viewingDoc.name}
-                    style={{ maxWidth: '100%', maxHeight: 360, borderRadius: 8, objectFit: 'contain' }}
-                  />
-                ) : viewingDoc.documentType === 'AUDIO' || viewingDoc.mimeType?.startsWith('audio/') ? (
-                  <audio
-                    controls
-                    src={documentApi.getDocumentFileUrl(viewingDoc.id)}
-                    style={{ width: '100%', marginTop: 10 }}
-                  />
-                ) : viewingDoc.documentType === 'VIDEO' || viewingDoc.mimeType?.startsWith('video/') ? (
-                  <video
-                    controls
-                    src={documentApi.getDocumentFileUrl(viewingDoc.id)}
-                    style={{ maxWidth: '100%', maxHeight: 360, borderRadius: 8 }}
-                  />
-                ) : (
-                  <iframe
-                    src={documentApi.getDocumentFileUrl(viewingDoc.id)}
-                    title="Document Stream Preview"
-                    style={{ width: '100%', height: 360, border: 'none', borderRadius: 8, background: '#fff' }}
-                  />
-                )}
-              </div>
-
-              {/* Extracted Staged Content Preview */}
-              <div style={{ background: 'rgba(255,255,255,0.02)', padding: 14, borderRadius: 10, border: '1px solid rgba(255,255,255,0.06)' }}>
-                <div style={{ fontSize: 13, fontWeight: 700, color: '#c084fc', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <FileText size={14} /> Extracted Staged Chunks (Speech, OCR, Vision Descriptions)
-                </div>
-                {chunksLoading ? (
-                  <div style={{ fontSize: 12, color: '#94a3b8', display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Loader2 size={12} className="spin" /> Loading extracted multimodal chunks...
-                  </div>
-                ) : stagedChunks.length > 0 ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 200, overflowY: 'auto' }}>
-                    {stagedChunks.map((chunk, idx) => (
-                      <div key={idx} style={{ background: 'rgba(0,0,0,0.3)', padding: '8px 12px', borderRadius: 6, fontSize: 12, color: '#e2e8f0', whiteSpace: 'pre-wrap', border: '1px solid rgba(255,255,255,0.05)' }}>
-                        <div style={{ color: '#a78bfa', fontWeight: 600, fontSize: 11, marginBottom: 4 }}>Chunk #{idx + 1}</div>
-                        {chunk}
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div style={{ fontSize: 12, color: '#64748b' }}>No temporary chunks staged yet or already indexed.</div>
-                )}
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18, borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 14 }}>
-              <button onClick={() => setViewingDoc(null)} style={ghostBtn}>
-                Close
-              </button>
-              {viewingDoc.approvalStatus === 'PENDING_APPROVAL' && (
-                <>
-                  <button
-                    onClick={() => { const id = viewingDoc.id; setViewingDoc(null); handleApprove(id); }}
-                    style={primaryBtn}
-                  >
-                    <CheckCircle2 size={14} /> Approve Document
-                  </button>
-                  <button
-                    onClick={() => { const d = viewingDoc; setViewingDoc(null); setRejectingDoc(d); setRejectReason(''); }}
-                    style={dangerBtn}
-                  >
-                    <XCircle size={14} /> Reject
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
+        <EvidenceViewer
+          document={viewingDoc}
+          onClose={() => setViewingDoc(null)}
+          isAdmin={true}
+        />
       )}
 
       {/* REJECT MODAL WITH REASON */}

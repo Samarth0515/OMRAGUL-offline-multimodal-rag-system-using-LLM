@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react';
 import {
-  Sparkles, Play, Clock, AlertCircle, Loader2, Layers, Search, Database
+  Sparkles, Play, Clock, AlertCircle, Loader2, Layers, Search, Database, Eye
 } from 'lucide-react';
 import { ragApi } from '../../api/services/ragApi';
 import { multimodalApi } from '../../api/services/multimodalApi';
 import { documentApi } from '../../api/services/documentApi';
 import { extractErrorMessage } from '../../api/client';
+import { EvidenceViewer } from '../../components/EvidenceViewer';
 
 export default function Testing() {
   const [testMode, setTestMode] = useState('rag_search'); // 'rag_search' | 'agent_chat' | 'chunking'
@@ -25,6 +26,7 @@ export default function Testing() {
   const [latencyMs, setLatencyMs] = useState(null);
   const [error, setError] = useState(null);
   const [serviceHealth, setServiceHealth] = useState(null);
+  const [previewDoc, setPreviewDoc] = useState(null);
 
   // Check RAG service health on mount & load knowledge bases
   useEffect(() => {
@@ -353,11 +355,29 @@ export default function Testing() {
                             <span style={{ fontWeight: 700, fontSize: 12, color: '#a5b4fc' }}>
                               Chunk #{i + 1} {modality && `[${modality}] `}{docName && `· ${docName}`}
                             </span>
-                            {score !== undefined && (
-                              <span style={{ fontSize: 11, color: '#10b981', fontWeight: 600 }}>
-                                Similarity: {typeof score === 'number' ? score.toFixed(4) : score}
-                              </span>
-                            )}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              {chunk.document_id && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      const d = await documentApi.getDocumentById(chunk.document_id);
+                                      setPreviewDoc(d);
+                                    } catch (e) {
+                                      console.warn('Failed to load evidence for citation:', e);
+                                    }
+                                  }}
+                                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: '#a5b4fc', fontSize: 10, padding: '2px 8px', borderRadius: 4, cursor: 'pointer' }}
+                                >
+                                  <Eye size={10} /> View Evidence
+                                </button>
+                              )}
+                              {score !== undefined && (
+                                <span style={{ fontSize: 11, color: '#10b981', fontWeight: 600 }}>
+                                  Similarity: {typeof score === 'number' ? score.toFixed(4) : score}
+                                </span>
+                              )}
+                            </div>
                           </div>
                           <p style={{ fontSize: 12, color: '#cbd5e1', margin: 0, lineHeight: 1.6 }}>{text}</p>
                         </div>
@@ -423,6 +443,14 @@ export default function Testing() {
           )}
         </div>
       </div>
+
+      {previewDoc && (
+        <EvidenceViewer
+          document={previewDoc}
+          onClose={() => setPreviewDoc(null)}
+          isAdmin={false}
+        />
+      )}
     </div>
   );
 }

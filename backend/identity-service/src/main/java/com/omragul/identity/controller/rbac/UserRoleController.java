@@ -1,7 +1,10 @@
 package com.omragul.identity.controller.rbac;
 
+import com.omragul.identity.dto.request.rbac.PromoteRoleRequestDto;
 import com.omragul.identity.dto.response.rbac.RoleResponseDto;
+import com.omragul.identity.dto.response.user.UserResponseDto;
 import com.omragul.identity.service.rbac.UserRoleService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -61,6 +64,19 @@ public class UserRoleController {
 
         return ResponseEntity.ok(
                 userRoleService.getUserRoles(userId)
+        );
+    }
+
+    @PreAuthorize("hasAuthority('ROLE_ASSIGN') or hasRole('ADMIN')")
+    @PatchMapping("/{userId}/role")
+    public ResponseEntity<UserResponseDto> promoteRole(
+            @PathVariable UUID userId,
+            @Valid @RequestBody PromoteRoleRequestDto request,
+            Authentication authentication
+    ) {
+        UUID adminUserId = (UUID) authentication.getPrincipal();
+        return ResponseEntity.ok(
+                userRoleService.promoteUserRole(userId, request, adminUserId)
         );
     }
 }

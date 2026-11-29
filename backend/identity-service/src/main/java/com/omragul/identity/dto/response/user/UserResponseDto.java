@@ -1,5 +1,6 @@
 package com.omragul.identity.dto.response.user;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.omragul.identity.enums.UserStatus;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -33,4 +34,20 @@ public class UserResponseDto {
     private java.time.Instant createdAt;
 
     private UserProfileResponseDto profile;
+
+    @JsonProperty("id")
+    public UUID getId() {
+        return userId;
+    }
+
+    @JsonProperty("full_name")
+    public String getFullName() {
+        if (profile != null) {
+            String fn = profile.getFirstName() != null ? profile.getFirstName() : "";
+            String ln = profile.getLastName() != null ? profile.getLastName() : "";
+            String full = (fn + " " + ln).trim();
+            if (!full.isEmpty()) return full;
+        }
+        return username;
+    }
 }

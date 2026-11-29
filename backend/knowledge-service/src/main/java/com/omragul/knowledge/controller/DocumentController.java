@@ -915,6 +915,15 @@ public class DocumentController {
 
         Path filePath = Paths.get(doc.getStoragePath());
         if (!Files.exists(filePath)) {
+            String storageRoot = System.getenv("STORAGE_ROOT");
+            if (storageRoot != null && !storageRoot.isBlank()) {
+                Path altPath = Paths.get(storageRoot).resolve(doc.getStoragePath());
+                if (Files.exists(altPath)) {
+                    filePath = altPath;
+                }
+            }
+        }
+        if (!Files.exists(filePath)) {
             return ResponseEntity.notFound().build();
         }
 
@@ -922,11 +931,93 @@ public class DocumentController {
         String contentType = doc.getMimeType() != null && !doc.getMimeType().isBlank()
                 ? doc.getMimeType()
                 : "application/octet-stream";
+        if (contentType.startsWith("text/plain")) {
+            contentType = "text/plain; charset=UTF-8";
+        } else if (contentType.startsWith("text/markdown")) {
+            contentType = "text/markdown; charset=UTF-8";
+        }
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + doc.getOriginalFilename() + "\"")
                 .contentType(MediaType.parseMediaType(contentType))
                 .body(bytes);
+    }
+
+    @GetMapping("/{id}/content")
+    @Operation(summary = "Get text content of document", description = "Retrieves text content for text/markdown documents")
+    public ResponseEntity<Map<String, Object>> getDocumentContent(
+            @PathVariable UUID id,
+            HttpServletRequest request
+    ) throws IOException {
+        Document doc = documentService.getById(id);
+        validateFileAccessAuthority(doc, request);
+
+        Path filePath = Paths.get(doc.getStoragePath());
+        if (!Files.exists(filePath)) {
+            String storageRoot = System.getenv("STORAGE_ROOT");
+            if (storageRoot != null && !storageRoot.isBlank()) {
+                Path altPath = Paths.get(storageRoot).resolve(doc.getStoragePath());
+                if (Files.exists(altPath)) {
+                    filePath = altPath;
+                }
+            }
+        }
+
+        String text = "";
+        if (Files.exists(filePath)) {
+            text = Files.readString(filePath, java.nio.charset.StandardCharsets.UTF_8);
+        } else {
+            var tempChunks = tempChunkRepository.findByDocumentIdOrderByChunkIndexAsc(id);
+            if (!tempChunks.isEmpty()) {
+                text = String.join("\n\n", tempChunks.stream().map(com.omragul.knowledge.entity.TemporaryDocumentChunk::getChunkText).toList());
+            }
+        }
+
+        return ResponseEntity.ok(Map.of(
+                "document_id", id,
+                "filename", doc.getOriginalFilename() != null ? doc.getOriginalFilename() : doc.getName(),
+                "mime_type", doc.getMimeType() != null ? doc.getMimeType() : "text/plain",
+                "content", text
+        ));
+    }
+
+    @GetMapping("/{id}/chunks")
+    @Operation(summary = "Get chunks for document", description = "Retrieves extracted chunks for document")
+    public ResponseEntity<List<String>> getDocumentChunks(
+            @PathVariable UUID id,
+            HttpServletRequest request
+    ) {
+        Document doc = documentService.getById(id);
+        validateFileAccessAuthority(doc, request);
+
+        var tempChunks = tempChunkRepository.findByDocumentIdOrderByChunkIndexAsc(id);
+        if (!tempChunks.isEmpty()) {
+            return ResponseEntity.ok(tempChunks.stream().map(com.omragul.knowledge.entity.TemporaryDocumentChunk::getChunkText).toList());
+        }
+
+        try {
+            Path docJson = Paths.get("storage", "faiss", "indexes", doc.getKnowledgeBaseId().toString(), "documents.json");
+            if (Files.exists(docJson)) {
+                String json = Files.readString(docJson);
+                com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+                com.fasterxml.jackson.databind.JsonNode root = mapper.readTree(json);
+                if (root.isArray()) {
+                    List<String> list = new ArrayList<>();
+                    for (com.fasterxml.jackson.databind.JsonNode node : root) {
+                        String docIdStr = node.path("document_id").asText();
+                        if (id.toString().equalsIgnoreCase(docIdStr)) {
+                            list.add(node.path("text").asText(""));
+                        }
+                    }
+                    if (!list.isEmpty()) {
+                        return ResponseEntity.ok(list);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        return ResponseEntity.ok(List.of());
     }
 
     // =========================================================
