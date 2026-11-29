@@ -41,8 +41,8 @@ const MODULES = [
     id: 'video',
     title: 'Video Content',
     description: 'Index and Analyze Video Feeds',
-    accept: '.mp4,.mov,.avi,.mkv',
-    formats: ['MP4', 'MOV', 'AVI'],
+    accept: '.mp4,.mov,.avi,.mkv,.webm,.mpeg,.mpg,.m4v',
+    formats: ['MP4', 'MOV', 'AVI', 'MKV', 'WEBM', 'MPEG', 'M4V'],
     icon: Video,
     color: '#a855f7',
   },
@@ -82,6 +82,11 @@ function getMimeType(filename, fileType) {
     mp4: 'video/mp4',
     mov: 'video/quicktime',
     avi: 'video/x-msvideo',
+    mkv: 'video/x-matroska',
+    webm: 'video/webm',
+    mpeg: 'video/mpeg',
+    mpg: 'video/mpeg',
+    m4v: 'video/x-m4v',
   };
   return map[ext] || 'application/octet-stream';
 }
@@ -572,7 +577,15 @@ export default function UploadDocs() {
               {queue.map((item) => (
                 <div key={item.id} style={queueItemStyle}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 200, flex: 1 }}>
-                    <FileText size={18} color="#a5b4fc" style={{ flexShrink: 0 }} />
+                    {item.type?.startsWith('video/') || ['mp4', 'mov', 'avi', 'mkv', 'webm', 'mpeg', 'mpg', 'm4v'].includes(item.ext) ? (
+                      <Video size={18} color="#c084fc" style={{ flexShrink: 0 }} />
+                    ) : item.type?.startsWith('audio/') || ['mp3', 'wav', 'flac', 'ogg'].includes(item.ext) ? (
+                      <Mic size={18} color="#f59e0b" style={{ flexShrink: 0 }} />
+                    ) : item.type?.startsWith('image/') || ['png', 'jpg', 'jpeg', 'bmp', 'webp'].includes(item.ext) ? (
+                      <ImageIcon size={18} color="#10b981" style={{ flexShrink: 0 }} />
+                    ) : (
+                      <FileText size={18} color="#a5b4fc" style={{ flexShrink: 0 }} />
+                    )}
                     <div style={{ overflow: 'hidden' }}>
                       <div style={{ fontSize: 13, fontWeight: 600, color: '#f1f5f9', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
                         {item.name}

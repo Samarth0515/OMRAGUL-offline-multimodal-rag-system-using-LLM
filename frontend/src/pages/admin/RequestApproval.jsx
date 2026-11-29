@@ -19,6 +19,20 @@ export default function RequestApproval() {
   const [viewingDoc, setViewingDoc] = useState(null);
   const [rejectingDoc, setRejectingDoc] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [stagedChunks, setStagedChunks] = useState([]);
+  const [chunksLoading, setChunksLoading] = useState(false);
+
+  useEffect(() => {
+    if (viewingDoc) {
+      setChunksLoading(true);
+      documentApi.getTemporaryChunks(viewingDoc.id)
+        .then((data) => setStagedChunks(Array.isArray(data) ? data : []))
+        .catch(() => setStagedChunks([]))
+        .finally(() => setChunksLoading(false));
+    } else {
+      setStagedChunks([]);
+    }
+  }, [viewingDoc]);
 
   const fetchDocuments = useCallback(async (isManual = false) => {
     if (isManual) setLoading(true);
@@ -372,6 +386,29 @@ export default function RequestApproval() {
                     title="Document Stream Preview"
                     style={{ width: '100%', height: 360, border: 'none', borderRadius: 8, background: '#fff' }}
                   />
+                )}
+              </div>
+
+              {/* Extracted Staged Content Preview */}
+              <div style={{ background: 'rgba(255,255,255,0.02)', padding: 14, borderRadius: 10, border: '1px solid rgba(255,255,255,0.06)' }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: '#c084fc', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <FileText size={14} /> Extracted Staged Chunks (Speech, OCR, Vision Descriptions)
+                </div>
+                {chunksLoading ? (
+                  <div style={{ fontSize: 12, color: '#94a3b8', display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Loader2 size={12} className="spin" /> Loading extracted multimodal chunks...
+                  </div>
+                ) : stagedChunks.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 200, overflowY: 'auto' }}>
+                    {stagedChunks.map((chunk, idx) => (
+                      <div key={idx} style={{ background: 'rgba(0,0,0,0.3)', padding: '8px 12px', borderRadius: 6, fontSize: 12, color: '#e2e8f0', whiteSpace: 'pre-wrap', border: '1px solid rgba(255,255,255,0.05)' }}>
+                        <div style={{ color: '#a78bfa', fontWeight: 600, fontSize: 11, marginBottom: 4 }}>Chunk #{idx + 1}</div>
+                        {chunk}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 12, color: '#64748b' }}>No temporary chunks staged yet or already indexed.</div>
                 )}
               </div>
             </div>

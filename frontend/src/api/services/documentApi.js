@@ -213,6 +213,15 @@ export const documentApi = {
   },
 
   /**
+   * Get staged temporary chunks for document awaiting approval
+   * @param {string} id UUID
+   */
+  async getTemporaryChunks(id) {
+    const response = await apiClient.get(`/api/v1/documents/${id}/temporary-chunks`);
+    return response.data;
+  },
+
+  /**
    * Create a new knowledge base
    * @param {Object} data { name, description, slug }
    */

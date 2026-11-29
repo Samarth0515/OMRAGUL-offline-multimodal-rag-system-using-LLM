@@ -205,8 +205,6 @@ Desktop.ini
 # Downloaded test datasets
 /datasets/
 
-/scripts/
-/docs/
 /scratch/
 
 matrix_results.json
@@ -223,3 +221,9 @@ backend/knowledge-service/storage/
 
 # Generated document metadata and vector database data
 documents.json
+
+# other files
+/docs/
+/scripts/
+/storage/
+/tests/

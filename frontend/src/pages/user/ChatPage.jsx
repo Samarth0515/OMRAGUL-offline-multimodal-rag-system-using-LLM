@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   Bot, User, Send, Mic, Square, Paperclip, X, Copy, Check,
-  AlertCircle, RefreshCw, Sparkles, FileText, Loader2
+  AlertCircle, RefreshCw, Sparkles, FileText, Loader2, Video, Play, Clock
 } from 'lucide-react';
 import { ragApi } from '../../api/services/ragApi';
 import { multimodalApi } from '../../api/services/multimodalApi';
@@ -62,6 +62,9 @@ export default function ChatPage() {
 
   // Active corpus summary
   const [corpusStats, setCorpusStats] = useState({ totalDocs: 0, loading: true });
+
+  // Video citation player state
+  const [playingVideo, setPlayingVideo] = useState(null);
 
   const chatEndRef = useRef(null);
   const textareaRef = useRef(null);
@@ -529,25 +532,58 @@ export default function ChatPage() {
                       borderTop: '1px solid rgba(255, 255, 255, 0.08)',
                       fontSize: 12,
                     }}>
-                      <span style={{ fontWeight: 700, color: '#a78bfa', display: 'block', marginBottom: 4 }}>
-                        Retrieved Sources:
+                      <span style={{ fontWeight: 700, color: '#a78bfa', display: 'block', marginBottom: 6 }}>
+                        Retrieved Sources & Citations:
                       </span>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                        {msg.sources.map((src, sIdx) => (
-                          <span
-                            key={sIdx}
-                            style={{
-                              background: 'rgba(124, 58, 237, 0.15)',
-                              border: '1px solid rgba(124, 58, 237, 0.3)',
-                              color: '#c084fc',
-                              padding: '2px 8px',
-                              borderRadius: 6,
-                              fontSize: 11,
-                            }}
-                          >
-                            {typeof src === 'string' ? src : src.title || src.doc_id || `Source #${sIdx + 1}`}
-                          </span>
-                        ))}
+                        {msg.sources.map((src, sIdx) => {
+                          const isVid = src.source_type === 'VIDEO' || Boolean(src.display_timestamp);
+                          const docId = src.document_id || src.doc_id;
+                          return (
+                            <div
+                              key={sIdx}
+                              onClick={() => {
+                                if (isVid && docId) {
+                                  setPlayingVideo({
+                                    docId,
+                                    filename: src.filename || 'Video',
+                                    startTime: src.start_time || 0,
+                                    displayTimestamp: src.display_timestamp
+                                  });
+                                }
+                              }}
+                              title={src.excerpt ? `Excerpt: ${src.excerpt}` : (isVid ? 'Click to play at timestamp' : '')}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                background: isVid ? 'rgba(124, 58, 237, 0.2)' : 'rgba(255, 255, 255, 0.05)',
+                                border: isVid ? '1px solid rgba(124, 58, 237, 0.4)' : '1px solid rgba(255, 255, 255, 0.1)',
+                                color: isVid ? '#c084fc' : '#cbd5e1',
+                                padding: '3px 10px',
+                                borderRadius: 8,
+                                fontSize: 11,
+                                cursor: isVid && docId ? 'pointer' : 'default',
+                                transition: 'all 0.15s',
+                              }}
+                            >
+                              {isVid ? <Video size={12} /> : <FileText size={12} />}
+                              <span style={{ fontWeight: 600 }}>{src.filename || src.title || `Source #${sIdx + 1}`}</span>
+                              {src.display_timestamp && (
+                                <span style={{
+                                  background: 'rgba(0, 0, 0, 0.3)',
+                                  padding: '1px 5px',
+                                  borderRadius: 4,
+                                  color: '#a78bfa',
+                                  fontWeight: 700
+                                }}>
+                                  ⏱ {src.display_timestamp}
+                                </span>
+                              )}
+                              {isVid && docId && <Play size={10} fill="#c084fc" />}
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -891,6 +927,59 @@ export default function ChatPage() {
           </button>
         </div>
       </div>
+
+      {/* Video Citation Playback Modal */}
+      {playingVideo && (
+        <div style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          background: 'rgba(0, 0, 0, 0.85)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 9999,
+          padding: 20,
+        }} onClick={() => setPlayingVideo(null)}>
+          <div style={{
+            background: '#0d0d15',
+            borderRadius: 14,
+            border: '1px solid rgba(255, 255, 255, 0.1)',
+            padding: 20,
+            maxWidth: 680,
+            width: '100%',
+          }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Video size={18} color="#c084fc" />
+                <span style={{ fontWeight: 700, fontSize: 14, color: '#f1f5f9' }}>{playingVideo.filename}</span>
+                {playingVideo.displayTimestamp && (
+                  <span style={{ background: 'rgba(124, 58, 237, 0.2)', color: '#c084fc', padding: '2px 8px', borderRadius: 6, fontSize: 12 }}>
+                    ⏱ {playingVideo.displayTimestamp}
+                  </span>
+                )}
+              </div>
+              <button type="button" onClick={() => setPlayingVideo(null)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}>
+                <X size={18} />
+              </button>
+            </div>
+            <video
+              key={`${playingVideo.docId}-${playingVideo.startTime}`}
+              controls
+              autoPlay
+              style={{ width: '100%', maxHeight: 400, borderRadius: 8, background: '#000' }}
+              src={documentApi.getDocumentFileUrl(playingVideo.docId)}
+              onLoadedMetadata={(e) => {
+                if (playingVideo.startTime && playingVideo.startTime > 0) {
+                  e.target.currentTime = playingVideo.startTime;
+                }
+              }}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -38,6 +38,9 @@ class VectorStore:
         embeddings: list[list[float]],
         documents: list[dict]
     ):
+        if not embeddings or len(embeddings) == 0:
+            return
+
         vectors = np.array(
             embeddings,
             dtype="float32"
