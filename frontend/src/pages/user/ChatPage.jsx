@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   Bot, User, Send, Mic, Square, Paperclip, X, Copy, Check,
-  AlertCircle, RefreshCw, Sparkles, FileText, Loader2, Video, Play, Clock
+  AlertCircle, RefreshCw, Sparkles, FileText, Loader2, Video, Play, Clock, Database, Music, Image as ImageIcon
 } from 'lucide-react';
 import { ragApi } from '../../api/services/ragApi';
 import { multimodalApi } from '../../api/services/multimodalApi';
@@ -59,6 +59,11 @@ export default function ChatPage() {
   const [attachment, setAttachment] = useState(null);
   const [isProcessingAttachment, setIsProcessingAttachment] = useState(false);
   const fileInputRef = useRef(null);
+
+  // Knowledge Base and Modality scoping
+  const [knowledgeBases, setKnowledgeBases] = useState([]);
+  const [selectedKbId, setSelectedKbId] = useState('');
+  const [selectedModality, setSelectedModality] = useState('ALL');
 
   // Active corpus summary
   const [corpusStats, setCorpusStats] = useState({ totalDocs: 0, loading: true });
@@ -136,22 +141,22 @@ export default function ChatPage() {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isTyping]);
 
-  // Load real active document count
+  // Load knowledge bases and active corpus statistics
   useEffect(() => {
     let ignore = false;
     documentApi.getKnowledgeBases()
       .then(async (kbs) => {
         if (ignore) return;
-        if (kbs && kbs.length > 0) {
-          const stats = await documentApi.getKnowledgeBaseStatistics(kbs[0].id).catch(() => null);
-          if (!ignore && stats) {
-            setCorpusStats({
-              totalDocs: stats.totalDocuments || stats.total_documents || 0,
-              loading: false,
-            });
-          } else {
-            setCorpusStats({ totalDocs: 0, loading: false });
-          }
+        const list = Array.isArray(kbs) ? kbs : [];
+        setKnowledgeBases(list);
+        if (list.length > 0) {
+          const activeId = selectedKbId || list[0].id;
+          if (!selectedKbId) setSelectedKbId(activeId);
+          const activeKb = list.find((k) => k.id === activeId) || list[0];
+          setCorpusStats({
+            totalDocs: activeKb.totalDocuments || 0,
+            loading: false,
+          });
         } else {
           setCorpusStats({ totalDocs: 0, loading: false });
         }
@@ -161,7 +166,7 @@ export default function ChatPage() {
       });
 
     return () => { ignore = true; };
-  }, []);
+  }, [selectedKbId]);
 
   // Handle Send Query to backend agent
   const handleSend = useCallback(async (queryToSend) => {
@@ -190,8 +195,9 @@ export default function ChatPage() {
     setIsTyping(true);
 
     try {
-      // Call actual Agent Chat endpoint (which queries RAG internally)
-      const data = await ragApi.chat(fullPrompt);
+      // Call actual Agent Chat endpoint with isolated knowledge base and modality filter
+      const modalities = selectedModality !== 'ALL' ? [selectedModality] : null;
+      const data = await ragApi.chat(fullPrompt, selectedKbId || null, modalities);
 
       const assistantMsg = {
         id: `asst-${Date.now()}`,
@@ -385,23 +391,56 @@ export default function ChatPage() {
         justifyContent: 'space-between',
         background: 'rgba(13, 13, 21, 0.6)',
         fontSize: 12,
+        flexWrap: 'wrap',
+        gap: 10,
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{
-            width: 8,
-            height: 8,
-            borderRadius: '50%',
-            background: '#10b981',
-            display: 'inline-block',
-            boxShadow: '0 0 8px #10b981',
-          }} />
-          <span style={{ color: '#cbd5e1', fontWeight: 600 }}>Active Knowledge Corpus</span>
-          <span style={{ color: '#64748b' }}>•</span>
-          <span style={{ color: '#94a3b8' }}>
-            {corpusStats.loading ? 'Checking indexed assets...' : `${corpusStats.totalDocs} indexed document(s)`}
-          </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Database size={15} color="#8b5cf6" />
+            <span style={{ color: '#94a3b8', fontWeight: 600 }}>Scope:</span>
+            {knowledgeBases.length > 0 ? (
+              <select
+                value={selectedKbId}
+                onChange={(e) => setSelectedKbId(e.target.value)}
+                style={{
+                  background: '#161622',
+                  border: '1px solid rgba(139, 92, 246, 0.4)',
+                  color: '#f8fafc',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  padding: '4px 8px',
+                  borderRadius: 6,
+                  outline: 'none',
+                  cursor: 'pointer',
+                }}
+              >
+                {knowledgeBases.map((kb) => (
+                  <option key={kb.id} value={kb.id}>
+                    {kb.name} ({kb.slug}) • {kb.totalDocuments || 0} items
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span style={{ color: '#cbd5e1', fontWeight: 600 }}>Default Corpus</span>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span style={{
+              width: 8,
+              height: 8,
+              borderRadius: '50%',
+              background: '#10b981',
+              display: 'inline-block',
+              boxShadow: '0 0 8px #10b981',
+            }} />
+            <span style={{ color: '#94a3b8' }}>
+              {corpusStats.loading ? 'Checking...' : `${corpusStats.totalDocs} indexed evidence file(s)`}
+            </span>
+          </div>
+
           {isSaving && (
-            <span style={{ color: '#c084fc', display: 'flex', alignItems: 'center', gap: 4, marginLeft: 8 }}>
+            <span style={{ color: '#c084fc', display: 'flex', alignItems: 'center', gap: 4 }}>
               <Loader2 size={11} className="spin" /> Syncing conversation...
             </span>
           )}
@@ -813,6 +852,41 @@ export default function ChatPage() {
             <span>Transcribing speech using offline Whisper AI model...</span>
           </div>
         )}
+
+        {/* Modality Filter Pills */}
+        <div style={{ display: 'flex', gap: 6, marginBottom: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>Filter Modality:</span>
+          {[
+            { id: 'ALL', label: 'All Modalities' },
+            { id: 'DOCUMENT', label: 'Documents' },
+            { id: 'IMAGE', label: 'Images' },
+            { id: 'AUDIO', label: 'Audio' },
+            { id: 'VIDEO', label: 'Videos' },
+          ].map((m) => {
+            const active = selectedModality === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setSelectedModality(m.id)}
+                style={{
+                  padding: '3px 9px',
+                  borderRadius: 6,
+                  fontSize: 11,
+                  fontWeight: 600,
+                  border: '1px solid',
+                  cursor: 'pointer',
+                  background: active ? '#7c3aed' : 'rgba(255, 255, 255, 0.04)',
+                  borderColor: active ? '#7c3aed' : 'rgba(255, 255, 255, 0.08)',
+                  color: active ? '#ffffff' : '#94a3b8',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                {m.label}
+              </button>
+            );
+          })}
+        </div>
 
         {/* Input box */}
         <div style={{

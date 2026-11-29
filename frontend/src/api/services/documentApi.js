@@ -223,10 +223,47 @@ export const documentApi = {
 
   /**
    * Create a new knowledge base
-   * @param {Object} data { name, description, slug }
+   * @param {Object} data { name, description, slug, visibility }
    */
   async createKnowledgeBase(data) {
     const response = await apiClient.post('/knowledge-bases', data);
+    return response.data;
+  },
+
+  /**
+   * Update a knowledge base
+   * @param {string} id UUID
+   * @param {Object} data { name, description, visibility }
+   */
+  async updateKnowledgeBase(id, data) {
+    const response = await apiClient.put(`/knowledge-bases/${id}`, data);
+    return response.data;
+  },
+
+  /**
+   * Delete a knowledge base
+   * @param {string} id UUID
+   */
+  async deleteKnowledgeBase(id) {
+    const response = await apiClient.delete(`/knowledge-bases/${id}`);
+    return response.data;
+  },
+
+  /**
+   * Archive a knowledge base
+   * @param {string} id UUID
+   */
+  async archiveKnowledgeBase(id) {
+    const response = await apiClient.patch(`/knowledge-bases/${id}/archive`);
+    return response.data;
+  },
+
+  /**
+   * Restore an archived knowledge base
+   * @param {string} id UUID
+   */
+  async restoreKnowledgeBase(id) {
+    const response = await apiClient.patch(`/knowledge-bases/${id}/restore`);
     return response.data;
   },
 };

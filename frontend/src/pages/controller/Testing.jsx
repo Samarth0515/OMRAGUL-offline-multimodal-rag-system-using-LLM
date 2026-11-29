@@ -1,13 +1,17 @@
 import { useState, useEffect } from 'react';
 import {
-  Sparkles, Play, Clock, AlertCircle, Loader2, Layers, Search
+  Sparkles, Play, Clock, AlertCircle, Loader2, Layers, Search, Database
 } from 'lucide-react';
 import { ragApi } from '../../api/services/ragApi';
 import { multimodalApi } from '../../api/services/multimodalApi';
+import { documentApi } from '../../api/services/documentApi';
 import { extractErrorMessage } from '../../api/client';
 
 export default function Testing() {
   const [testMode, setTestMode] = useState('rag_search'); // 'rag_search' | 'agent_chat' | 'chunking'
+  const [knowledgeBases, setKnowledgeBases] = useState([]);
+  const [selectedKbId, setSelectedKbId] = useState('');
+  const [selectedModality, setSelectedModality] = useState('ALL');
   const [prompt, setPrompt] = useState('What are the compliance and financial audit procedures?');
   const [sampleText, setSampleText] = useState(
     'The enterprise multi-modal RAG system ingests documents, images, and audio streams. Extracted tokens are embedded into 1,024-dimensional dense vectors using BGE-M3. Similarity lookup is performed via FAISS HNSW index with cosine distance metrics. Ingested items are partitioned into semantic chunks with overlap to retain context across window boundaries.'
@@ -22,7 +26,7 @@ export default function Testing() {
   const [error, setError] = useState(null);
   const [serviceHealth, setServiceHealth] = useState(null);
 
-  // Check RAG service health on mount
+  // Check RAG service health on mount & load knowledge bases
   useEffect(() => {
     let ignore = false;
     ragApi.health()
@@ -32,6 +36,16 @@ export default function Testing() {
       .catch((err) => {
         if (!ignore) setServiceHealth({ status: 'DOWN', error: extractErrorMessage(err) });
       });
+
+    documentApi.getKnowledgeBases()
+      .then((kbs) => {
+        if (!ignore && Array.isArray(kbs)) {
+          setKnowledgeBases(kbs);
+          if (kbs.length > 0) setSelectedKbId(kbs[0].id);
+        }
+      })
+      .catch(() => {});
+
     return () => { ignore = true; };
   }, []);
 
@@ -45,10 +59,11 @@ export default function Testing() {
     setLatencyMs(null);
 
     const startTime = performance.now();
+    const modalities = selectedModality !== 'ALL' ? [selectedModality] : null;
 
     try {
       if (testMode === 'rag_search') {
-        const res = await ragApi.search(prompt.trim(), Number(topK));
+        const res = await ragApi.search(prompt.trim(), Number(topK), selectedKbId || null, modalities);
         const duration = Math.round(performance.now() - startTime);
         setLatencyMs(duration);
         setResults({
@@ -58,7 +73,7 @@ export default function Testing() {
           raw: res,
         });
       } else if (testMode === 'agent_chat') {
-        const res = await ragApi.chat(prompt.trim());
+        const res = await ragApi.chat(prompt.trim(), selectedKbId || null, modalities, Number(topK));
         const duration = Math.round(performance.now() - startTime);
         setLatencyMs(duration);
         setResults({
@@ -195,14 +210,47 @@ export default function Testing() {
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <label style={label}>Retrieval Query</label>
-                <textarea
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  rows={4}
-                  style={textarea}
-                  placeholder="Enter a prompt to query the vector index..."
-                />
+                <div>
+                  <label style={label}>Target Knowledge Base</label>
+                  <select
+                    value={selectedKbId}
+                    onChange={(e) => setSelectedKbId(e.target.value)}
+                    style={selectStyle}
+                  >
+                    <option value="">All Knowledge Bases (Merged)</option>
+                    {knowledgeBases.map((kb) => (
+                      <option key={kb.id} value={kb.id}>
+                        {kb.name} ({kb.slug}) • {kb.totalDocuments || 0} items
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label style={label}>Modality Filter</label>
+                  <select
+                    value={selectedModality}
+                    onChange={(e) => setSelectedModality(e.target.value)}
+                    style={selectStyle}
+                  >
+                    <option value="ALL">All Modalities</option>
+                    <option value="DOCUMENT">DOCUMENT</option>
+                    <option value="IMAGE">IMAGE</option>
+                    <option value="AUDIO">AUDIO</option>
+                    <option value="VIDEO">VIDEO</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label style={label}>Retrieval Query</label>
+                  <textarea
+                    value={prompt}
+                    onChange={(e) => setPrompt(e.target.value)}
+                    rows={4}
+                    style={textarea}
+                    placeholder="Enter a prompt to query the vector index..."
+                  />
+                </div>
 
                 {testMode === 'rag_search' && (
                   <div>
@@ -380,6 +428,7 @@ const sectionLabel = { fontSize: 12, fontWeight: 700, color: '#94a3b8', textTran
 const label = { fontSize: 12, color: '#94a3b8', fontWeight: 600, display: 'block', marginBottom: 6 };
 const inputStyle = { width: '100%', padding: '10px 12px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#f1f5f9', fontSize: 13, outline: 'none', boxSizing: 'border-box' };
 const textarea = { width: '100%', padding: '10px 12px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#f1f5f9', fontSize: 13, outline: 'none', resize: 'vertical', boxSizing: 'border-box' };
+const selectStyle = { width: '100%', padding: '10px 12px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.1)', background: '#13131f', color: '#f1f5f9', fontSize: 13, outline: 'none', boxSizing: 'border-box', cursor: 'pointer' };
 const submitBtn = { width: '100%', padding: '11px', borderRadius: 10, border: 'none', background: 'linear-gradient(135deg,#7c3aed,#6366f1)', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer', boxShadow: '0 4px 16px rgba(124,58,237,0.3)' };
 const topoRow = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', borderBottom: '1px solid rgba(255,255,255,0.04)' };
 const chunkCard = { padding: '12px 14px', borderRadius: 10, background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)' };

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
   FileText, Music, Image as ImageIcon, Video, Search, Clock,
-  RefreshCw, Eye, X, CheckCircle2, AlertCircle, ArrowUpDown, Loader2
+  RefreshCw, Eye, X, CheckCircle2, AlertCircle, ArrowUpDown, Loader2, Database
 } from 'lucide-react';
 import { documentApi } from '../../api/services/documentApi';
 import { extractErrorMessage } from '../../api/client';
@@ -18,6 +18,8 @@ const TABS = [
 export default function EvidenceManagement({ isAdmin = false }) {
   const { user } = useAuth();
   const [documents, setDocuments] = useState([]);
+  const [knowledgeBases, setKnowledgeBases] = useState([]);
+  const [selectedKbFilter, setSelectedKbFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -30,6 +32,21 @@ export default function EvidenceManagement({ isAdmin = false }) {
   // Open Preview Modal
   const [previewDoc, setPreviewDoc] = useState(null);
 
+  // Fetch Knowledge Bases for filter
+  useEffect(() => {
+    async function loadKbs() {
+      try {
+        const kbs = await documentApi.getKnowledgeBases();
+        if (Array.isArray(kbs)) {
+          setKnowledgeBases(kbs);
+        }
+      } catch (e) {
+        console.warn('Could not load knowledge bases for filter:', e);
+      }
+    }
+    loadKbs();
+  }, []);
+
   const fetchEvidence = useCallback(async (isManual = false) => {
     if (isManual) setLoading(true);
     setError(null);
@@ -37,6 +54,9 @@ export default function EvidenceManagement({ isAdmin = false }) {
       const params = {};
       if (!isAdmin && user?.id) {
         params.ownerId = user.id;
+      }
+      if (selectedKbFilter !== 'ALL') {
+        params.knowledgeBaseId = selectedKbFilter;
       }
       const data = await documentApi.getAllDocuments(params);
       let list = Array.isArray(data) ? data : [];
@@ -52,7 +72,7 @@ export default function EvidenceManagement({ isAdmin = false }) {
     } finally {
       setLoading(false);
     }
-  }, [isAdmin, user?.id]);
+  }, [isAdmin, user?.id, selectedKbFilter]);
 
   useEffect(() => {
     fetchEvidence(true);
@@ -193,14 +213,41 @@ export default function EvidenceManagement({ isAdmin = false }) {
 
       {/* Search & Sort Bar */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-        <div style={searchWrap}>
-          <Search size={14} color="#64748b" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by evidence name, ID, or uploader..."
-            style={searchInput}
-          />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <div style={searchWrap}>
+            <Search size={14} color="#64748b" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search by evidence name, ID, or uploader..."
+              style={searchInput}
+            />
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Database size={14} color="#8b5cf6" />
+            <select
+              value={selectedKbFilter}
+              onChange={(e) => setSelectedKbFilter(e.target.value)}
+              style={{
+                padding: '6px 12px',
+                background: '#0d0d15',
+                border: '1px solid rgba(255, 255, 255, 0.12)',
+                borderRadius: 8,
+                color: '#f8fafc',
+                fontSize: 12,
+                outline: 'none',
+                cursor: 'pointer',
+              }}
+            >
+              <option value="ALL">All Knowledge Bases</option>
+              {knowledgeBases.map((kb) => (
+                <option key={kb.id} value={kb.id}>
+                  {kb.name} ({kb.slug})
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <span style={{ fontSize: 12, color: '#64748b' }}>
@@ -229,6 +276,7 @@ export default function EvidenceManagement({ isAdmin = false }) {
                       Document Name <ArrowUpDown size={11} />
                     </span>
                   </th>
+                  <th style={{ padding: '12px 14px' }}>Knowledge Base</th>
                   <th style={{ padding: '12px 14px', cursor: 'pointer' }} onClick={() => toggleSort('documentType')}>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                       Document Type <ArrowUpDown size={11} />
@@ -270,6 +318,19 @@ export default function EvidenceManagement({ isAdmin = false }) {
                       </td>
                       <td style={{ padding: '12px 14px', fontWeight: 600, color: '#f8fafc', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {doc.name || doc.originalFilename || 'Evidence File'}
+                      </td>
+                      <td style={{ padding: '12px 14px' }}>
+                        <span style={{
+                          fontSize: 11,
+                          color: '#a78bfa',
+                          background: 'rgba(167, 139, 250, 0.1)',
+                          border: '1px solid rgba(167, 139, 250, 0.25)',
+                          padding: '2px 8px',
+                          borderRadius: 5,
+                          fontWeight: 600,
+                        }}>
+                          {doc.knowledgeBaseName || (knowledgeBases.find((k) => k.id === doc.knowledgeBaseId)?.name) || 'Primary'}
+                        </span>
                       </td>
                       <td style={{ padding: '12px 14px' }}>
                         <span style={{
