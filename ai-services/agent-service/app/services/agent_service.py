@@ -33,16 +33,28 @@ class AgentService:
             temperature=0.1
         )
 
-    async def search_rag(self, query: str, top_k: int = 5) -> Dict[str, Any]:
-        """Queries the RAG service for relevant indexed chunks."""
+    async def search_rag(
+        self,
+        query: str,
+        knowledge_base_id: Optional[str] = None,
+        modalities: Optional[List[str]] = None,
+        top_k: int = 5
+    ) -> Dict[str, Any]:
+        """Queries the RAG service for relevant indexed chunks with KB and modality filters."""
+        payload: Dict[str, Any] = {
+            "query": query,
+            "top_k": top_k
+        }
+        if knowledge_base_id:
+            payload["knowledge_base_id"] = str(knowledge_base_id).strip()
+        if modalities:
+            payload["modalities"] = [str(m).strip().upper() for m in modalities if str(m).strip()]
+
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
                 response = await client.post(
                     f"{settings.RAG_SERVICE_URL}/api/v1/rag/search",
-                    json={
-                        "query": query,
-                        "top_k": top_k
-                    }
+                    json=payload
                 )
                 response.raise_for_status()
                 return response.json()
@@ -64,7 +76,7 @@ class AgentService:
             text = doc.get("text", "")
             document_id = str(doc.get("document_id") or doc.get("documentId") or "")
             filename = doc.get("filename") or ""
-            source_type = doc.get("source_type") or "DOCUMENT"
+            source_type = doc.get("modality") or doc.get("source_type") or "DOCUMENT"
             chunk_index = doc.get("chunk_index", 0)
 
             # Detect video header inside chunk text
@@ -115,18 +127,31 @@ class AgentService:
 
         return citations
 
-    async def chat(self, query: str) -> Dict[str, Any]:
+    async def chat(
+        self,
+        query: str,
+        knowledge_base_id: Optional[str] = None,
+        modalities: Optional[List[str]] = None,
+        top_k: int = 6
+    ) -> Dict[str, Any]:
         """
         Executes grounded RAG retrieval and generates model response with citations.
         """
-        rag_data = await self.search_rag(query, top_k=6)
+        rag_data = await self.search_rag(
+            query=query,
+            knowledge_base_id=knowledge_base_id,
+            modalities=modalities,
+            top_k=top_k
+        )
         results = rag_data.get("results", [])
         citations = self.parse_citations(results)
 
         if not results:
+            kb_desc = f"knowledge base ({knowledge_base_id})" if knowledge_base_id else "active knowledge base"
             return {
-                "response": "I do not have enough information in the active knowledge base to answer this question.",
-                "sources": []
+                "response": f"I do not have enough information in the {kb_desc} to answer this question.",
+                "sources": [],
+                "knowledge_base_id": knowledge_base_id
             }
 
         context_blocks = []
@@ -163,5 +188,6 @@ User Question:
 
         return {
             "response": content,
-            "sources": citations
+            "sources": citations,
+            "knowledge_base_id": knowledge_base_id
         }

@@ -1,20 +1,20 @@
-from fastapi import APIRouter, HTTPException
+import logging
+from typing import Optional
+from fastapi import APIRouter, HTTPException, Query
 
 from app.models.schemas import (
+    IndexRequest,
+    IndexResponse,
+    QueryEmbeddingResponse,
     QueryRequest,
-    QueryEmbeddingResponse
+    SearchRequest,
+    SearchResponse,
+    SearchResult,
 )
-
 from app.services.embedding_client import EmbeddingClient
-from app.services.vector_store_instance import vector_store
+from app.services.vector_store_instance import faiss_manager, vector_store
 
-from app.models.schemas import IndexRequest
-from app.models.schemas import IndexResponse
-
-from app.models.schemas import SearchRequest
-from app.models.schemas import SearchResponse
-from app.models.schemas import SearchResult
-
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -35,7 +35,6 @@ async def generate_query_embedding(
     request: QueryRequest
 ):
     try:
-
         if not request.query.strip():
             raise HTTPException(
                 status_code=400,
@@ -54,8 +53,8 @@ async def generate_query_embedding(
 
     except HTTPException:
         raise
-
-    except Exception:
+    except Exception as e:
+        logger.error("Failed to generate query embedding: %s", str(e))
         raise HTTPException(
             status_code=502,
             detail="Unable to generate query embedding"
@@ -64,54 +63,68 @@ async def generate_query_embedding(
 
 @router.post("/index", response_model=IndexResponse)
 async def index_chunks(request: IndexRequest):
-
     try:
-
         if not request.chunks:
             raise HTTPException(
                 status_code=400,
                 detail="Chunks cannot be empty"
             )
 
+        # Resolve knowledge base ID from request or first chunk
+        kb_id = request.knowledge_base_id
+        if not kb_id:
+            for chunk in request.chunks:
+                candidate_kb = chunk.get("knowledge_base_id") or chunk.get("knowledgeBaseId")
+                if candidate_kb:
+                    kb_id = str(candidate_kb).strip()
+                    break
+
+        kb_id = kb_id or "default"
+        target_store = faiss_manager.get_or_create_index(kb_id)
+
         embeddings = []
         documents = []
 
         for chunk in request.chunks:
-
             text = chunk.get("text")
-
             if not text:
                 continue
 
-            embedding = await EmbeddingClient.generate_embedding(
-                text
-            )
+            # Ensure knowledge_base_id is attached to chunk
+            chunk["knowledge_base_id"] = kb_id
 
+            embedding = await EmbeddingClient.generate_embedding(text)
             embeddings.append(embedding)
             documents.append(chunk)
 
         if not embeddings:
             raise HTTPException(
                 status_code=400,
-                detail="No valid chunks found"
+                detail="No valid chunks with text found"
             )
 
-        vector_store.add(
+        target_store.add(
             embeddings,
             documents
         )
 
+        logger.info(
+            "Successfully indexed %d chunks for knowledge base %s (total vectors: %d)",
+            len(documents), kb_id, target_store.count()
+        )
+
         return IndexResponse(
-            indexed=len(documents)
+            indexed=len(documents),
+            knowledge_base_id=kb_id
         )
 
     except HTTPException:
         raise
-
-    except Exception:
+    except Exception as e:
+        logger.error("Error indexing chunks into knowledge base %s: %s", request.knowledge_base_id, str(e))
         raise HTTPException(
             status_code=500,
-            detail="Unable to index chunks"
+            detail=f"Unable to index chunks: {str(e)}"
         )
 
 
@@ -120,9 +133,7 @@ async def index_chunks(request: IndexRequest):
     response_model=SearchResponse
 )
 async def search(request: SearchRequest):
-
     try:
-
         if not request.query.strip():
             raise HTTPException(
                 status_code=400,
@@ -135,42 +146,173 @@ async def search(request: SearchRequest):
                 detail="top_k must be greater than 0"
             )
 
-        query_embedding = (
-            await EmbeddingClient.generate_embedding(
-                request.query
-            )
+        query_embedding = await EmbeddingClient.generate_embedding(
+            request.query
         )
 
-        results = vector_store.search(
-            query_embedding=query_embedding,
-            top_k=request.top_k
-        )
+        # If knowledge base is specified, search strictly within that isolated index
+        if request.knowledge_base_id:
+            kb_id = str(request.knowledge_base_id).strip()
+            target_store = faiss_manager.get_index(kb_id)
+
+            if not target_store or target_store.count() == 0:
+                logger.info("Knowledge base %s has no vectors indexed; returning empty search results", kb_id)
+                return SearchResponse(
+                    results=[],
+                    knowledge_base_id=kb_id,
+                    total_found=0
+                )
+
+            raw_results = target_store.search(
+                query_embedding=query_embedding,
+                top_k=request.top_k,
+                modalities=request.modalities
+            )
+
+            results = [
+                SearchResult(score=r["score"], document=r["document"])
+                for r in raw_results
+            ]
+
+            return SearchResponse(
+                results=results,
+                knowledge_base_id=kb_id,
+                total_found=len(results)
+            )
+
+        # Fallback if no KB is specified: search across all active knowledge bases and merge
+        all_kbs = faiss_manager.list_knowledge_bases()
+        all_results = []
+
+        if not all_kbs:
+            # Try default index
+            default_store = faiss_manager.get_index("default")
+            if default_store and default_store.count() > 0:
+                raw_results = default_store.search(
+                    query_embedding=query_embedding,
+                    top_k=request.top_k,
+                    modalities=request.modalities
+                )
+                all_results = [
+                    SearchResult(score=r["score"], document=r["document"])
+                    for r in raw_results
+                ]
+        else:
+            for kb_info in all_kbs:
+                curr_kb_id = kb_info.get("knowledge_base_id")
+                store = faiss_manager.get_index(curr_kb_id)
+                if store and store.count() > 0:
+                    raw_results = store.search(
+                        query_embedding=query_embedding,
+                        top_k=request.top_k,
+                        modalities=request.modalities
+                    )
+                    for r in raw_results:
+                        all_results.append(SearchResult(score=r["score"], document=r["document"]))
+
+            # Sort globally by score descending and take top_k
+            all_results.sort(key=lambda x: x.score, reverse=True)
+            all_results = all_results[:request.top_k]
 
         return SearchResponse(
-            results=results
+            results=all_results,
+            knowledge_base_id=None,
+            total_found=len(all_results)
         )
 
     except HTTPException:
         raise
-
-    except Exception:
+    except Exception as e:
+        logger.error("Unable to search vector store: %s", str(e))
         raise HTTPException(
             status_code=500,
-            detail="Unable to search vector store"
+            detail=f"Unable to search vector store: {str(e)}"
         )
 
 
 @router.delete("/documents/{document_id}")
-async def delete_document_chunks(document_id: str):
+async def delete_document_chunks(
+    document_id: str,
+    knowledge_base_id: Optional[str] = Query(None)
+):
     try:
-        deleted = vector_store.delete_by_document_id(document_id)
+        deleted = faiss_manager.delete_document(document_id, knowledge_base_id)
         return {
             "document_id": document_id,
+            "knowledge_base_id": knowledge_base_id,
             "deleted_chunks": deleted,
             "status": "SUCCESS"
         }
     except Exception as e:
+        logger.error("Unable to delete document chunks: %s", str(e))
         raise HTTPException(
             status_code=500,
             detail=f"Unable to delete document chunks: {str(e)}"
+        )
+
+
+@router.delete("/knowledge-bases/{knowledge_base_id}/documents/{document_id}")
+async def delete_knowledge_base_document_chunks(
+    knowledge_base_id: str,
+    document_id: str
+):
+    try:
+        deleted = faiss_manager.delete_document(document_id, knowledge_base_id)
+        return {
+            "document_id": document_id,
+            "knowledge_base_id": knowledge_base_id,
+            "deleted_chunks": deleted,
+            "status": "SUCCESS"
+        }
+    except Exception as e:
+        logger.error("Unable to delete document %s from knowledge base %s: %s", document_id, knowledge_base_id, str(e))
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unable to delete document from knowledge base: {str(e)}"
+        )
+
+
+@router.delete("/knowledge-bases/{knowledge_base_id}")
+async def delete_knowledge_base_index(knowledge_base_id: str):
+    try:
+        purged = faiss_manager.delete_kb_index(knowledge_base_id)
+        return {
+            "knowledge_base_id": knowledge_base_id,
+            "purged": purged,
+            "status": "SUCCESS"
+        }
+    except Exception as e:
+        logger.error("Unable to purge knowledge base index %s: %s", knowledge_base_id, str(e))
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unable to delete knowledge base index: {str(e)}"
+        )
+
+
+@router.get("/knowledge-bases/{knowledge_base_id}/statistics")
+async def get_knowledge_base_statistics(knowledge_base_id: str):
+    try:
+        stats = faiss_manager.get_statistics(knowledge_base_id)
+        return stats
+    except Exception as e:
+        logger.error("Unable to get statistics for knowledge base %s: %s", knowledge_base_id, str(e))
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unable to get statistics: {str(e)}"
+        )
+
+
+@router.get("/knowledge-bases")
+async def list_knowledge_bases():
+    try:
+        kbs = faiss_manager.list_knowledge_bases()
+        return {
+            "knowledge_bases": kbs,
+            "total": len(kbs)
+        }
+    except Exception as e:
+        logger.error("Unable to list knowledge bases: %s", str(e))
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unable to list knowledge bases: {str(e)}"
         )
