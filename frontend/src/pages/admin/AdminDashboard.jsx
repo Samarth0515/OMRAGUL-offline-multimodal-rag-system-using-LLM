@@ -22,6 +22,13 @@ export default function AdminDashboard() {
     if (isManual) setLoading(true);
     setError(null);
     try {
+      if (isManual) {
+        try {
+          await analyticsApi.syncMetrics();
+        } catch {
+          // ignore if sync post fallback
+        }
+      }
       const [dashRes, docsRes, usersRes] = await Promise.allSettled([
         analyticsApi.getDashboard(),
         documentApi.getAllDocuments({}),

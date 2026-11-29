@@ -121,4 +121,14 @@ export const userApi = {
     const response = await apiClient.delete(`/api/v1/users/${userId}/roles/${roleId}`);
     return response.data;
   },
+
+  /**
+   * Promote user role (Admin only)
+   * @param {string} userId UUID
+   * @param {Object} data { targetRole, reason }
+   */
+  async promoteRole(userId, data) {
+    const response = await apiClient.patch(`/api/v1/users/${userId}/role`, data);
+    return response.data;
+  },
 };

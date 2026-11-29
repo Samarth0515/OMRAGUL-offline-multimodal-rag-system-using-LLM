@@ -29,4 +29,6 @@ public interface UserRoleRepository extends CrudRepository<UserRole, UUID> {
             UUID userId,
             UUID roleId
     );
+
+    void deleteByUserUserId(UUID userId);
 }

@@ -208,26 +208,24 @@ export function AuthProvider({ children }) {
       }
     }
 
-    // Clear all auth items from localStorage
-    localStorage.removeItem('omragul_access_token');
-    localStorage.removeItem('omragul_refresh_token');
-    localStorage.removeItem('omragul_user');
-    localStorage.removeItem('omragul_role');
-    localStorage.removeItem('omragul_selected_role');
-
-    localStorage.removeItem('omnirag_access_token');
-    localStorage.removeItem('omnirag_refresh_token');
-    localStorage.removeItem('omnirag_user');
-    localStorage.removeItem('omnirag_role');
-    localStorage.removeItem('omnirag_active_chat_session');
-    localStorage.removeItem('omnirag_chat_history_archive');
-
-    // Clear user cached items
+    // Clear all auth and cached items from localStorage
     try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
+      const localKeys = Object.keys(localStorage);
+      for (const k of localKeys) {
         if (k && (k.startsWith('omragul_') || k.startsWith('omnirag_'))) {
           localStorage.removeItem(k);
+        }
+      }
+    } catch {
+      // Storage iteration safety
+    }
+
+    // Clear user cached items from sessionStorage
+    try {
+      const sessionKeys = Object.keys(sessionStorage);
+      for (const k of sessionKeys) {
+        if (k && (k.startsWith('omragul_') || k.startsWith('omnirag_'))) {
+          sessionStorage.removeItem(k);
         }
       }
     } catch {

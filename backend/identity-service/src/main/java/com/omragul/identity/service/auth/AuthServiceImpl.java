@@ -46,6 +46,7 @@ public class AuthServiceImpl implements AuthService {
     private final RoleRepository roleRepository;
     private final com.omragul.identity.repository.UserRepository userRepository;
     private final com.omragul.identity.repository.UserSessionRepository userSessionRepository;
+    private final com.omragul.identity.repository.RefreshTokenRepository refreshTokenRepository;
     private final com.omragul.identity.service.security.RbacAuthorizationService rbacAuthorizationService;
 
     @Value("${identity.jwt.expiration-minutes}")
@@ -162,9 +163,10 @@ public class AuthServiceImpl implements AuthService {
             );
         }
 
-        loginAttemptService.recordSuccessfulLogin(
-                user.getUserId()
-        );
+        Instant loginNow = Instant.now();
+        user.setFailedLoginAttempts(0);
+        user.setLastLoginAt(loginNow);
+        user = userRepository.save(user);
 
         // 5. Determine active role and validate role selection if provided
         java.util.List<UserRole> assignedRoles = userRoleRepository.findByUserUserId(user.getUserId());
@@ -273,24 +275,42 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public void logout(String refreshToken) {
-        try {
-            RefreshToken storedToken = refreshTokenService.validateToken(refreshToken);
-            if (storedToken != null && storedToken.getUser() != null) {
-                User user = storedToken.getUser();
-                user.setLastLogoutAt(Instant.now());
-                userRepository.save(user);
+        if (refreshToken != null && !refreshToken.isBlank()) {
+            try {
+                RefreshToken storedToken = refreshTokenService.validateToken(refreshToken);
+                if (storedToken != null && storedToken.getUser() != null) {
+                    User user = storedToken.getUser();
+                    user.setLastLogoutAt(Instant.now());
+                    userRepository.save(user);
 
-                var activeSessions = userSessionRepository.findByUserUserIdAndActiveTrue(user.getUserId());
-                for (var s : activeSessions) {
-                    s.setActive(false);
-                    s.setLogoutTime(Instant.now());
-                    s.setSessionStatus("TERMINATED");
-                    userSessionRepository.save(s);
+                    var activeSessions = userSessionRepository.findByUserUserIdAndActiveTrue(user.getUserId());
+                    for (var s : activeSessions) {
+                        s.setActive(false);
+                        s.setLogoutTime(Instant.now());
+                        s.setSessionStatus("TERMINATED");
+                        userSessionRepository.save(s);
+                    }
+                }
+            } catch (Exception e) {
+                // If token was already expired or revoked, try to find user by token hash to record logout
+                try {
+                    java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+                    byte[] hash = digest.digest(refreshToken.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    String tokenHash = java.util.HexFormat.of().formatHex(hash);
+                    var optToken = refreshTokenRepository.findByTokenHash(tokenHash);
+                    if (optToken.isPresent() && optToken.get().getUser() != null) {
+                        User user = optToken.get().getUser();
+                        user.setLastLogoutAt(Instant.now());
+                        userRepository.save(user);
+                    }
+                } catch (Exception ignored) {
                 }
             }
-        } catch (Exception ignored) {
+            try {
+                refreshTokenService.revokeToken(refreshToken);
+            } catch (Exception ignored) {
+            }
         }
-        refreshTokenService.revokeToken(refreshToken);
     }
 
     @Override

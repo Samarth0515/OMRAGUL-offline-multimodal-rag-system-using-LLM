@@ -10,6 +10,8 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -30,13 +32,14 @@ public interface AnalyticsEventRepository extends JpaRepository<AnalyticsEvent, 
     long countByPeriod(@Param("from") Instant from, @Param("to") Instant to);
 
     @Query("""
-            SELECT COUNT(e) FROM AnalyticsEvent e
+            SELECT COUNT(DISTINCT e.resourceId) FROM AnalyticsEvent e
             WHERE e.eventType IN (
                 com.omragul.analytics.enums.EventType.DOCUMENT_UPLOADED,
                 com.omragul.analytics.enums.EventType.DOCUMENT_PROCESSED,
                 com.omragul.analytics.enums.EventType.DOCUMENT_FAILED,
                 com.omragul.analytics.enums.EventType.DOCUMENT_DELETED
             )
+            AND e.resourceId IS NOT NULL
             AND e.occurredAt BETWEEN :from AND :to
             """)
     long countDocumentEventsByPeriod(@Param("from") Instant from, @Param("to") Instant to);
@@ -119,6 +122,19 @@ public interface AnalyticsEventRepository extends JpaRepository<AnalyticsEvent, 
             """)
     Double avgQueryDurationMs(@Param("from") Instant from, @Param("to") Instant to);
 
+    @Query("""
+            SELECT e.durationMs FROM AnalyticsEvent e
+            WHERE e.eventType IN (
+                com.omragul.analytics.enums.EventType.QUERY_EXECUTED,
+                com.omragul.analytics.enums.EventType.QUERY_SUCCEEDED,
+                com.omragul.analytics.enums.EventType.QUERY_FAILED
+            )
+            AND e.durationMs IS NOT NULL
+            AND e.occurredAt BETWEEN :from AND :to
+            ORDER BY e.durationMs ASC
+            """)
+    List<Long> findQueryDurationsByPeriod(@Param("from") Instant from, @Param("to") Instant to);
+
     // -----------------------------------------------------------------------
     // Usage (token) aggregations
     // -----------------------------------------------------------------------
@@ -144,6 +160,38 @@ public interface AnalyticsEventRepository extends JpaRepository<AnalyticsEvent, 
             AND e.occurredAt BETWEEN :from AND :to
             """)
     long countDistinctModelsByPeriod(@Param("from") Instant from, @Param("to") Instant to);
+
+    @Query("""
+            SELECT DISTINCT e.modelName FROM AnalyticsEvent e
+            WHERE e.eventType = com.omragul.analytics.enums.EventType.MODEL_USAGE
+            AND e.modelName IS NOT NULL
+            AND e.occurredAt BETWEEN :from AND :to
+            """)
+    List<String> findDistinctModelsByPeriod(@Param("from") Instant from, @Param("to") Instant to);
+
+    @Query("""
+            SELECT COALESCE(SUM(e.inputTokens + e.outputTokens), 0) FROM AnalyticsEvent e
+            WHERE e.eventType = com.omragul.analytics.enums.EventType.MODEL_USAGE
+            AND e.modelName = :modelName
+            AND e.occurredAt BETWEEN :from AND :to
+            """)
+    long sumTokensByModelName(
+            @Param("modelName") String modelName,
+            @Param("from") Instant from,
+            @Param("to") Instant to
+    );
+
+    @Query("""
+            SELECT COUNT(e) FROM AnalyticsEvent e
+            WHERE e.eventType = com.omragul.analytics.enums.EventType.MODEL_USAGE
+            AND e.modelName = :modelName
+            AND e.occurredAt BETWEEN :from AND :to
+            """)
+    long countByModelName(
+            @Param("modelName") String modelName,
+            @Param("from") Instant from,
+            @Param("to") Instant to
+    );
 
     // -----------------------------------------------------------------------
     // User activity aggregations
@@ -177,4 +225,15 @@ public interface AnalyticsEventRepository extends JpaRepository<AnalyticsEvent, 
             @Param("from") Instant from,
             @Param("to") Instant to
     );
+
+    // -----------------------------------------------------------------------
+    // Time-series event extractions
+    // -----------------------------------------------------------------------
+
+    @Query("""
+            SELECT e FROM AnalyticsEvent e
+            WHERE e.occurredAt BETWEEN :from AND :to
+            ORDER BY e.occurredAt ASC
+            """)
+    List<AnalyticsEvent> findEventsByPeriod(@Param("from") Instant from, @Param("to") Instant to);
 }

@@ -65,19 +65,15 @@ export default function AuthPage({ initialView = 'login' }) {
   // If already authenticated, redirect to role home
   useEffect(() => {
     if (isAuthenticated) {
-      const from = location.state?.from?.pathname;
-      if (from) {
-        navigate(from, { replace: true });
-      } else {
-        const defaultRoutes = {
-          admin: '/admin/dashboard',
-          controller: '/controller/dashboard',
-          user: '/user/chat',
-        };
-        navigate(defaultRoutes[role] || '/user/chat', { replace: true });
-      }
+      const defaultRoutes = {
+        admin: '/admin/dashboard',
+        controller: '/controller/dashboard',
+        user: '/user/chat',
+      };
+      const normalizedRole = String(role || 'user').toLowerCase().replace(/^role_/, '');
+      navigate(defaultRoutes[normalizedRole] || '/user/chat', { replace: true });
     }
-  }, [isAuthenticated, role, navigate, location]);
+  }, [isAuthenticated, role, navigate]);
 
   const handleLoginSubmit = async (e) => {
     e?.preventDefault();
@@ -100,13 +96,13 @@ export default function AuthPage({ initialView = 'login' }) {
         selectedRole: selectedRole,
       });
 
-      const targetRole = result.role || selectedRole.toLowerCase();
+      const effectiveRole = String(result?.role || selectedRole || 'user').toLowerCase().replace(/^role_/, '');
       const defaultRoutes = {
         admin: '/admin/dashboard',
         controller: '/controller/dashboard',
         user: '/user/chat',
       };
-      navigate(defaultRoutes[targetRole] || '/user/chat', { replace: true });
+      navigate(defaultRoutes[effectiveRole] || '/user/chat', { replace: true });
     } catch {
       // Error is set and handled in AuthContext
     } finally {

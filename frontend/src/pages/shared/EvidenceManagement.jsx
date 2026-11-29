@@ -6,6 +6,7 @@ import {
 import { documentApi } from '../../api/services/documentApi';
 import { extractErrorMessage } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
+import { EvidenceViewer } from '../../components/EvidenceViewer';
 
 const TABS = [
   { id: 'ALL', label: 'All Evidence', icon: FileText },
@@ -405,75 +406,13 @@ export default function EvidenceManagement({ isAdmin = false }) {
         )}
       </div>
 
-      {/* OPEN EVIDENCE MODAL PREVIEW */}
+      {/* REUSABLE MODALITY-AWARE EVIDENCE VIEWER */}
       {previewDoc && (
-        <div style={modalOverlay} onClick={() => setPreviewDoc(null)}>
-          <div style={modalContent} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: 14, marginBottom: 16 }}>
-              <div>
-                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: 8 }}>
-                  {getDocTypeIcon(getDocType(previewDoc))} {previewDoc.name || previewDoc.originalFilename}
-                </h3>
-                <span style={{ fontSize: 11, color: '#94a3b8' }}>
-                  UUID: {previewDoc.id} · Type: {getDocType(previewDoc)}
-                </span>
-              </div>
-              <button onClick={() => setPreviewDoc(null)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <div style={{ maxHeight: '65vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
-              {/* Metadata strip */}
-              <div style={{ background: 'rgba(255,255,255,0.02)', padding: 12, borderRadius: 10, border: '1px solid rgba(255,255,255,0.06)', fontSize: 12, display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
-                <div><span style={{ color: '#64748b' }}>Original Filename:</span> <strong style={{ color: '#f1f5f9' }}>{previewDoc.originalFilename || previewDoc.name}</strong></div>
-                <div><span style={{ color: '#64748b' }}>MIME Type:</span> <strong style={{ color: '#f1f5f9' }}>{previewDoc.mimeType || 'Unknown'}</strong></div>
-                <div><span style={{ color: '#64748b' }}>File Size:</span> <strong style={{ color: '#f1f5f9' }}>{previewDoc.fileSizeBytes ? `${(previewDoc.fileSizeBytes / 1024).toFixed(1)} KB` : 'N/A'}</strong></div>
-                <div><span style={{ color: '#64748b' }}>Approval Status:</span> <strong style={{ color: '#f59e0b' }}>{previewDoc.approvalStatus || 'PENDING_APPROVAL'}</strong></div>
-              </div>
-
-              {/* Secure Inline Stream Preview */}
-              <div style={{ background: '#020204', padding: 16, borderRadius: 10, border: '1px solid rgba(255,255,255,0.08)', textAlign: 'center' }}>
-                {getDocType(previewDoc) === 'IMAGE' ? (
-                  <img
-                    src={documentApi.getDocumentFileUrl(previewDoc.id)}
-                    alt={previewDoc.name}
-                    style={{ maxWidth: '100%', maxHeight: 380, borderRadius: 8, objectFit: 'contain' }}
-                  />
-                ) : getDocType(previewDoc) === 'AUDIO' ? (
-                  <div style={{ padding: '20px 10px' }}>
-                    <p style={{ fontSize: 13, color: '#cbd5e1', marginBottom: 12 }}>
-                      Interactive Audio Player (Secure Backend Stream)
-                    </p>
-                    <audio
-                      controls
-                      src={documentApi.getDocumentFileUrl(previewDoc.id)}
-                      style={{ width: '100%', borderRadius: 8 }}
-                    />
-                  </div>
-                ) : getDocType(previewDoc) === 'VIDEO' ? (
-                  <video
-                    controls
-                    src={documentApi.getDocumentFileUrl(previewDoc.id)}
-                    style={{ maxWidth: '100%', maxHeight: 380, borderRadius: 8 }}
-                  />
-                ) : (
-                  <iframe
-                    src={documentApi.getDocumentFileUrl(previewDoc.id)}
-                    title="Document Preview"
-                    style={{ width: '100%', height: 380, border: 'none', borderRadius: 8, background: '#fff' }}
-                  />
-                )}
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16, borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 14 }}>
-              <button onClick={() => setPreviewDoc(null)} style={ghostBtn}>
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
+        <EvidenceViewer
+          document={previewDoc}
+          onClose={() => setPreviewDoc(null)}
+          isAdmin={isAdmin}
+        />
       )}
     </div>
   );

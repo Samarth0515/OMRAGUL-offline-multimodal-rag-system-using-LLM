@@ -32,18 +32,24 @@ export function ProtectedRoute({ allowedRoles = null, children }) {
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    return <Navigate to="/login" replace />;
   }
 
-  if (allowedRoles && !allowedRoles.includes(role)) {
-    // Redirect to the appropriate home dashboard for the user's role
-    const roleDefaultRoutes = {
-      admin: '/admin/dashboard',
-      controller: '/controller/dashboard',
-      user: '/user/chat',
-    };
-    const targetRoute = roleDefaultRoutes[role] || '/user/chat';
-    return <Navigate to={targetRoute} replace />;
+  const roleDefaultRoutes = {
+    admin: '/admin/dashboard',
+    controller: '/controller/dashboard',
+    user: '/user/chat',
+  };
+
+  const normalizedRole = (role || 'user').toLowerCase().replace(/^role_/, '');
+
+  if (allowedRoles) {
+    const normalizedAllowed = allowedRoles.map((r) => r.toLowerCase().replace(/^role_/, ''));
+    if (!normalizedAllowed.includes(normalizedRole)) {
+      // Redirect to the appropriate home dashboard for the user's role
+      const targetRoute = roleDefaultRoutes[normalizedRole] || '/user/chat';
+      return <Navigate to={targetRoute} replace />;
+    }
   }
 
   return children;
