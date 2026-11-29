@@ -62,8 +62,24 @@ public class RagServiceClientImpl implements RagServiceClient {
             }
             if (sourceType != null && !sourceType.isBlank()) {
                 chunkMap.put("source_type", sourceType);
+                chunkMap.put("modality", sourceType);
             }
             chunkPayload.add(chunkMap);
+        }
+
+        return indexChunksWithMetadata(documentId, knowledgeBaseId, chunkPayload);
+    }
+
+    @Override
+    public int indexChunksWithMetadata(UUID documentId, UUID knowledgeBaseId, List<Map<String, Object>> chunks) {
+        if (chunks == null || chunks.isEmpty()) {
+            return 0;
+        }
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("chunks", chunks);
+        if (knowledgeBaseId != null) {
+            body.put("knowledge_base_id", knowledgeBaseId.toString());
         }
 
         try {
@@ -71,14 +87,15 @@ public class RagServiceClientImpl implements RagServiceClient {
             Map<String, Object> response = restClient.post()
                     .uri("/api/v1/rag/index")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("chunks", chunkPayload))
+                    .body(body)
                     .retrieve()
                     .body(Map.class);
 
             int indexed = response != null && response.containsKey("indexed")
                     ? ((Number) response.get("indexed")).intValue()
                     : chunks.size();
-            log.info("Successfully indexed {} chunks in permanent vector store for document: {}", indexed, documentId);
+            log.info("Successfully indexed {} chunks in permanent vector store for document: {} (kb: {})",
+                    indexed, documentId, knowledgeBaseId);
             return indexed;
         } catch (Exception e) {
             log.error("Failed to index chunks into permanent vector store for document {}: {}", documentId, e.getMessage());
@@ -88,19 +105,50 @@ public class RagServiceClientImpl implements RagServiceClient {
 
     @Override
     public boolean deleteChunks(UUID documentId) {
+        return deleteChunks(documentId, null);
+    }
+
+    @Override
+    public boolean deleteChunks(UUID documentId, UUID knowledgeBaseId) {
         if (documentId == null) {
             return false;
         }
-        log.info("Deleting chunks from permanent RAG vector store for document: {}", documentId);
+        log.info("Deleting chunks from permanent RAG vector store for document: {} (kb: {})", documentId, knowledgeBaseId);
         try {
-            restClient.delete()
-                    .uri("/api/v1/rag/documents/{id}", documentId)
-                    .retrieve()
-                    .toBodilessEntity();
+            if (knowledgeBaseId != null) {
+                restClient.delete()
+                        .uri("/api/v1/rag/knowledge-bases/{kbId}/documents/{docId}", knowledgeBaseId, documentId)
+                        .retrieve()
+                        .toBodilessEntity();
+            } else {
+                restClient.delete()
+                        .uri("/api/v1/rag/documents/{id}", documentId)
+                        .retrieve()
+                        .toBodilessEntity();
+            }
             log.info("Successfully deleted chunks from permanent vector store for document: {}", documentId);
             return true;
         } catch (Exception e) {
             log.warn("Non-fatal: could not purge RAG vector chunks for document {}: {}", documentId, e.getMessage());
+            return false;
+        }
+    }
+
+    @Override
+    public boolean deleteKnowledgeBaseIndex(UUID knowledgeBaseId) {
+        if (knowledgeBaseId == null) {
+            return false;
+        }
+        log.info("Deleting entire physical FAISS index for knowledge base: {}", knowledgeBaseId);
+        try {
+            restClient.delete()
+                    .uri("/api/v1/rag/knowledge-bases/{kbId}", knowledgeBaseId)
+                    .retrieve()
+                    .toBodilessEntity();
+            log.info("Successfully deleted FAISS index for knowledge base: {}", knowledgeBaseId);
+            return true;
+        } catch (Exception e) {
+            log.warn("Non-fatal: could not delete FAISS index for knowledge base {}: {}", knowledgeBaseId, e.getMessage());
             return false;
         }
     }
