@@ -71,7 +71,7 @@ public class MultimodalServiceClientImpl implements MultimodalServiceClient {
             } else if (isImageFormat(mimeType, extension)) {
                 return extractImageOcrText(fileBytes, filename);
             } else if (isAudioFormat(mimeType, extension)) {
-                return extractAudioSpeechText(fileBytes, filename);
+                return extractAudioSpeechText(document, fileBytes, filename);
             } else if (isVideoFormat(mimeType, extension)) {
                 return extractVideoText(document, fileBytes, filename);
             } else {
@@ -81,6 +81,10 @@ public class MultimodalServiceClientImpl implements MultimodalServiceClient {
             }
         } catch (DownstreamServiceException | PermanentProcessingException e) {
             throw e;
+        } catch (org.springframework.web.client.HttpClientErrorException e) {
+            log.error("Client 4xx error from downstream service for document {}: {} - {}",
+                    document.getId(), e.getStatusCode(), e.getResponseBodyAsString());
+            throw new PermanentProcessingException("CLIENT_REQUEST_ERROR", "Downstream service returned client error: " + e.getResponseBodyAsString(), e);
         } catch (ResourceAccessException e) {
             log.error("Network/timeout error connecting to Multimodal Service: {}", e.getMessage());
             throw new DownstreamServiceException("multimodal-service", "Network failure connecting to Multimodal Service", e);
@@ -163,22 +167,56 @@ public class MultimodalServiceClientImpl implements MultimodalServiceClient {
         return response.getText();
     }
 
-    private String extractAudioSpeechText(byte[] fileBytes, String filename) {
+    private String extractAudioSpeechText(DocumentDto document, byte[] fileBytes, String filename) {
         log.info("Calling Multimodal Service POST /api/v1/multimodal/speech/transcribe for {}", filename);
         MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
-        body.add("file", new NamedByteArrayResource(fileBytes, filename, "audio/wav"));
+        String mime = document.getMimeType() != null && !document.getMimeType().isBlank()
+                ? document.getMimeType()
+                : resolveAudioMimeType(document.getFileExtension(), filename);
 
-        SpeechResponseDto response = restClient.post()
-                .uri("/api/v1/multimodal/speech/transcribe")
-                .contentType(MediaType.MULTIPART_FORM_DATA)
-                .body(body)
-                .retrieve()
-                .body(SpeechResponseDto.class);
-
-        if (response == null || response.getText() == null || response.getText().isBlank()) {
-            throw new PermanentProcessingException("EMPTY_TRANSCRIPTION", "No speech detected in audio file: " + filename);
+        body.add("file", new NamedByteArrayResource(fileBytes, filename, mime));
+        if (document.getId() != null) {
+            body.add("document_id", document.getId().toString());
         }
-        return response.getText();
+        if (document.getKnowledgeBaseId() != null) {
+            body.add("knowledge_base_id", document.getKnowledgeBaseId().toString());
+        }
+        body.add("filename", filename);
+
+        try {
+            SpeechResponseDto response = restClient.post()
+                    .uri("/api/v1/multimodal/speech/transcribe")
+                    .contentType(MediaType.MULTIPART_FORM_DATA)
+                    .body(body)
+                    .retrieve()
+                    .body(SpeechResponseDto.class);
+
+            if (response == null || response.getText() == null || response.getText().isBlank()) {
+                throw new PermanentProcessingException("EMPTY_TRANSCRIPTION", "No speech detected in audio file: " + filename);
+            }
+            log.info("Successfully transcribed audio {}: hasSpeech={}, duration={}s, chunks={}",
+                    filename, response.getHasSpeech(), response.getDuration(), response.getChunkCount());
+            return response.getText();
+        } catch (org.springframework.web.client.HttpClientErrorException e) {
+            log.error("Client 4xx error from multimodal-service for audio {}: {} - {}",
+                    filename, e.getStatusCode(), e.getResponseBodyAsString());
+            throw new PermanentProcessingException("AUDIO_DECODING_ERROR", "Audio file rejected by multimodal service: " + e.getResponseBodyAsString(), e);
+        }
+    }
+
+    private String resolveAudioMimeType(String ext, String filename) {
+        String e = ext != null ? ext.toLowerCase() : "";
+        if (e.isBlank() && filename != null && filename.contains(".")) {
+            e = filename.substring(filename.lastIndexOf(".")).toLowerCase();
+        }
+        return switch (e) {
+            case ".mp3" -> "audio/mpeg";
+            case ".flac" -> "audio/flac";
+            case ".ogg" -> "audio/ogg";
+            case ".m4a" -> "audio/mp4";
+            case ".aac" -> "audio/aac";
+            default -> "audio/wav";
+        };
     }
 
     private String extractVideoText(DocumentDto document, byte[] fileBytes, String filename) {
@@ -273,7 +311,9 @@ public class MultimodalServiceClientImpl implements MultimodalServiceClient {
 
     private boolean isAudioFormat(String mime, String ext) {
         return mime.startsWith("audio/") || ext.equals(".wav") || ext.equals(".mp3")
-                || ext.equals(".m4a") || ext.equals(".ogg");
+                || ext.equals(".flac") || ext.equals(".ogg") || ext.equals(".m4a")
+                || ext.equals(".aac") || ext.equals(".wma")
+                || (mime.equals("application/octet-stream") && (ext.equals(".wav") || ext.equals(".mp3") || ext.equals(".flac") || ext.equals(".ogg")));
     }
 
     private boolean isVideoFormat(String mime, String ext) {

@@ -9,6 +9,18 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
+MODALITY_SYNONYMS = {
+    "DOCUMENT": {"DOCUMENT", "TEXT", "PDF", "DOC", "DOCX", "TXT"},
+    "TEXT": {"DOCUMENT", "TEXT", "PDF", "DOC", "DOCX", "TXT"},
+    "PDF": {"DOCUMENT", "TEXT", "PDF", "DOC", "DOCX", "TXT"},
+    "IMAGE": {"IMAGE", "IMAGES", "PHOTO", "PICTURE"},
+    "IMAGES": {"IMAGE", "IMAGES", "PHOTO", "PICTURE"},
+    "VIDEO": {"VIDEO", "VIDEOS"},
+    "VIDEOS": {"VIDEO", "VIDEOS"},
+    "AUDIO": {"AUDIO", "AUDIOS", "SPEECH", "VOICE"},
+    "SPEECH": {"AUDIO", "AUDIOS", "SPEECH", "VOICE"},
+}
+
 
 class VectorStore:
 
@@ -139,7 +151,14 @@ class VectorStore:
 
             norm_modalities = None
             if modalities:
-                norm_modalities = {m.strip().upper() for m in modalities if m and m.strip()}
+                raw_set = {m.strip().upper() for m in modalities if m and m.strip()}
+                if "ALL" in raw_set or "ALL MODALITIES" in raw_set:
+                    norm_modalities = None
+                else:
+                    norm_modalities = set()
+                    for m in raw_set:
+                        synonyms = MODALITY_SYNONYMS.get(m, {m})
+                        norm_modalities.update(synonyms)
 
             search_k = min(self.index.ntotal, max(top_k * 5, 50)) if norm_modalities else min(self.index.ntotal, top_k)
             scores, indices = self.index.search(query_vector, search_k)
@@ -152,7 +171,8 @@ class VectorStore:
                 doc = self.documents[index]
                 if norm_modalities:
                     doc_modality = (doc.get("modality") or doc.get("source_type") or "DOCUMENT").strip().upper()
-                    if doc_modality not in norm_modalities:
+                    doc_synonyms = MODALITY_SYNONYMS.get(doc_modality, {doc_modality})
+                    if not (norm_modalities & doc_synonyms):
                         continue
 
                 results.append({

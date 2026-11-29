@@ -32,9 +32,17 @@ class SearchRequest(BaseModel):
 class SearchResult(BaseModel):
     score: float
     document: Dict[str, Any]
+    text: Optional[str] = None
+    modality: Optional[str] = None
+    document_id: Optional[str] = None
+    source_filename: Optional[str] = None
+    chunk_index: Optional[int] = None
 
 
 class SearchResponse(BaseModel):
     results: List[SearchResult]
     knowledge_base_id: Optional[str] = None
     total_found: Optional[int] = None
+    embedding_latency_ms: Optional[float] = None
+    search_latency_ms: Optional[float] = None
+    total_latency_ms: Optional[float] = None

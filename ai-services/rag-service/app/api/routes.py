@@ -1,4 +1,5 @@
 import logging
+import time
 from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
 
@@ -128,6 +129,19 @@ async def index_chunks(request: IndexRequest):
         )
 
 
+def _format_search_result(r: dict) -> SearchResult:
+    doc = r.get("document", {})
+    return SearchResult(
+        score=float(r.get("score", 0.0)),
+        document=doc,
+        text=doc.get("text") or doc.get("content") or doc.get("chunk_text"),
+        modality=(doc.get("modality") or doc.get("source_type") or "DOCUMENT").strip().upper(),
+        document_id=str(doc.get("document_id") or doc.get("documentId") or ""),
+        source_filename=doc.get("filename") or doc.get("original_filename") or doc.get("name"),
+        chunk_index=doc.get("chunk_index")
+    )
+
+
 @router.post(
     "/search",
     response_model=SearchResponse
@@ -146,21 +160,33 @@ async def search(request: SearchRequest):
                 detail="top_k must be greater than 0"
             )
 
+        start_time = time.perf_counter()
         query_embedding = await EmbeddingClient.generate_embedding(
             request.query
         )
+        embed_time = time.perf_counter()
+        embedding_latency_ms = round((embed_time - start_time) * 1000, 2)
+
+        search_start = time.perf_counter()
 
         # If knowledge base is specified, search strictly within that isolated index
         if request.knowledge_base_id:
             kb_id = str(request.knowledge_base_id).strip()
             target_store = faiss_manager.get_index(kb_id)
 
+            search_end = time.perf_counter()
+            search_latency_ms = round((search_end - search_start) * 1000, 2)
+            total_latency_ms = round((search_end - start_time) * 1000, 2)
+
             if not target_store or target_store.count() == 0:
                 logger.info("Knowledge base %s has no vectors indexed; returning empty search results", kb_id)
                 return SearchResponse(
                     results=[],
                     knowledge_base_id=kb_id,
-                    total_found=0
+                    total_found=0,
+                    embedding_latency_ms=embedding_latency_ms,
+                    search_latency_ms=search_latency_ms,
+                    total_latency_ms=total_latency_ms
                 )
 
             raw_results = target_store.search(
@@ -169,15 +195,19 @@ async def search(request: SearchRequest):
                 modalities=request.modalities
             )
 
-            results = [
-                SearchResult(score=r["score"], document=r["document"])
-                for r in raw_results
-            ]
+            search_end = time.perf_counter()
+            search_latency_ms = round((search_end - search_start) * 1000, 2)
+            total_latency_ms = round((search_end - start_time) * 1000, 2)
+
+            results = [_format_search_result(r) for r in raw_results]
 
             return SearchResponse(
                 results=results,
                 knowledge_base_id=kb_id,
-                total_found=len(results)
+                total_found=len(results),
+                embedding_latency_ms=embedding_latency_ms,
+                search_latency_ms=search_latency_ms,
+                total_latency_ms=total_latency_ms
             )
 
         # Fallback if no KB is specified: search across all active knowledge bases and merge
@@ -193,10 +223,7 @@ async def search(request: SearchRequest):
                     top_k=request.top_k,
                     modalities=request.modalities
                 )
-                all_results = [
-                    SearchResult(score=r["score"], document=r["document"])
-                    for r in raw_results
-                ]
+                all_results = [_format_search_result(r) for r in raw_results]
         else:
             for kb_info in all_kbs:
                 curr_kb_id = kb_info.get("knowledge_base_id")
@@ -208,16 +235,23 @@ async def search(request: SearchRequest):
                         modalities=request.modalities
                     )
                     for r in raw_results:
-                        all_results.append(SearchResult(score=r["score"], document=r["document"]))
+                        all_results.append(_format_search_result(r))
 
             # Sort globally by score descending and take top_k
             all_results.sort(key=lambda x: x.score, reverse=True)
             all_results = all_results[:request.top_k]
 
+        search_end = time.perf_counter()
+        search_latency_ms = round((search_end - search_start) * 1000, 2)
+        total_latency_ms = round((search_end - start_time) * 1000, 2)
+
         return SearchResponse(
             results=all_results,
             knowledge_base_id=None,
-            total_found=len(all_results)
+            total_found=len(all_results),
+            embedding_latency_ms=embedding_latency_ms,
+            search_latency_ms=search_latency_ms,
+            total_latency_ms=total_latency_ms
         )
 
     except HTTPException:

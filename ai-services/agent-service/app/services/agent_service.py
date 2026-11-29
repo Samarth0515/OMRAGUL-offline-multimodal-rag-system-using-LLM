@@ -51,7 +51,7 @@ class AgentService:
             payload["modalities"] = [str(m).strip().upper() for m in modalities if str(m).strip()]
 
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with httpx.AsyncClient(timeout=60.0) as client:
                 response = await client.post(
                     f"{settings.RAG_SERVICE_URL}/api/v1/rag/search",
                     json=payload
@@ -65,7 +65,7 @@ class AgentService:
     def parse_citations(self, rag_results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """
         Parses retrieved vector documents into structured citations with
-        temporal video metadata when available.
+        temporal audio and video metadata when available.
         """
         citations = []
         seen = set()
@@ -79,12 +79,17 @@ class AgentService:
             source_type = doc.get("modality") or doc.get("source_type") or "DOCUMENT"
             chunk_index = doc.get("chunk_index", 0)
 
-            # Detect video header inside chunk text
+            # Detect audio or video header inside chunk text
             match_video = re.search(r"Video:\s*([^\n]+)", text)
+            match_audio = re.search(r"Audio:\s*([^\n]+)", text)
             if match_video:
                 source_type = "VIDEO"
                 if not filename:
                     filename = match_video.group(1).strip()
+            elif match_audio:
+                source_type = "AUDIO"
+                if not filename:
+                    filename = match_audio.group(1).strip()
 
             display_timestamp = None
             start_time = None
@@ -92,16 +97,18 @@ class AgentService:
 
             match_time = re.search(r"Time range:\s*(\d{1,2}:\d{2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2}:\d{2})", text)
             if match_time:
-                source_type = "VIDEO"
                 start_str, end_str = match_time.group(1), match_time.group(2)
                 display_timestamp = f"{start_str}–{end_str}"
                 start_time = timestamp_to_seconds(start_str)
                 end_time = timestamp_to_seconds(end_str)
+                if not match_video and not match_audio and source_type not in ("VIDEO", "AUDIO"):
+                    source_type = "VIDEO"
 
             # Build excerpt
             clean_lines = [
                 line.strip() for line in text.splitlines()
-                if line.strip() and not line.startswith("Video:") and not line.startswith("Time range:")
+                if line.strip() and not line.startswith("Video:") and not line.startswith("Audio:")
+                and not line.startswith("Time range:") and not line.startswith("Transcription:")
             ]
             excerpt = " ".join(clean_lines)[:250] if clean_lines else text[:250]
 
@@ -168,7 +175,7 @@ class AgentService:
 Answer the user's question accurately using ONLY the provided retrieved context below.
 Guidelines:
 1. Base your answer strictly on the facts present in the context.
-2. When referencing information from videos, cite the video filename and the exact timestamp range (e.g., [Training.mp4 at 00:01:00–00:01:30]).
+2. When referencing information from videos or audio clips, cite the source filename and the exact timestamp range (e.g., [Training.mp4 at 00:01:00–00:01:30] or [speech.wav at 00:00:00–00:00:15]).
 3. If the context does not contain enough information to answer the question, state clearly that you do not have sufficient information in the knowledge base.
 4. Do not speculate or invent facts or timestamps.
 

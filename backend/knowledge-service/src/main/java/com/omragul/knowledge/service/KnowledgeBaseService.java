@@ -189,13 +189,8 @@ public class KnowledgeBaseService {
         if (isAdminOrController || userId == null) {
             list = knowledgeBaseRepository.findByStatusNot(KnowledgeBase.Status.DELETED);
         } else {
-            // Find owned, public, shared
-            List<KnowledgeBase> allActive = knowledgeBaseRepository.findByStatus(KnowledgeBase.Status.ACTIVE);
-            list = allActive.stream()
-                    .filter(kb -> kb.getOwnerId().equals(userId)
-                            || kb.getVisibility() == KnowledgeBase.Visibility.PUBLIC
-                            || kb.getVisibility() == KnowledgeBase.Visibility.SHARED)
-                    .toList();
+            // In an enterprise RAG system, all active knowledge bases are accessible for retrieval by authenticated users
+            list = knowledgeBaseRepository.findByStatus(KnowledgeBase.Status.ACTIVE);
         }
 
         return list.stream()

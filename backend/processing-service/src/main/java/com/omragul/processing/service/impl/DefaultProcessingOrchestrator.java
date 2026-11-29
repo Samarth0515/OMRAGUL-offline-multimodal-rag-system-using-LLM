@@ -30,7 +30,6 @@ import java.util.concurrent.Executor;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
 
     private final ProcessingJobRepository repository;
@@ -38,9 +37,23 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
     private final MultimodalServiceClient multimodalServiceClient;
     private final EmbeddingServiceClient embeddingServiceClient;
     private final RagServiceClient ragServiceClient;
-
-    @Qualifier("processingTaskExecutor")
     private final Executor taskExecutor;
+
+    public DefaultProcessingOrchestrator(
+            ProcessingJobRepository repository,
+            KnowledgeServiceClient knowledgeServiceClient,
+            MultimodalServiceClient multimodalServiceClient,
+            EmbeddingServiceClient embeddingServiceClient,
+            RagServiceClient ragServiceClient,
+            @Qualifier("processingTaskExecutor") Executor taskExecutor
+    ) {
+        this.repository = repository;
+        this.knowledgeServiceClient = knowledgeServiceClient;
+        this.multimodalServiceClient = multimodalServiceClient;
+        this.embeddingServiceClient = embeddingServiceClient;
+        this.ragServiceClient = ragServiceClient;
+        this.taskExecutor = taskExecutor;
+    }
 
     @Override
     public void submitJob(UUID jobId) {

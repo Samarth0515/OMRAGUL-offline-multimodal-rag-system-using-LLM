@@ -112,62 +112,75 @@ async def create_chunks(
             detail="Unable to create text chunks"
         )
 
+SUPPORTED_AUDIO_EXTENSIONS = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".wma"}
+
+
 @router.post("/speech/transcribe", response_model=SpeechResponse)
 async def transcribe_audio(
     file: UploadFile = File(...)
 ):
-    if not file.content_type or not file.content_type.startswith("audio/"):
+    suffix = os.path.splitext(file.filename or "")[1].lower()
+    is_audio_mime = file.content_type and (
+        file.content_type.startswith("audio/") or
+        file.content_type in {"application/octet-stream", "video/ogg"}
+    )
+    is_audio_ext = suffix in SUPPORTED_AUDIO_EXTENSIONS
+
+    if not is_audio_mime and not is_audio_ext:
         raise HTTPException(
             status_code=400,
-            detail="Only audio files are supported"
+            detail=f"Unsupported file type '{file.content_type}'. Supported audio formats: WAV, MP3, FLAC, OGG, M4A."
         )
 
     temp_path = None
-
     try:
         audio_bytes = await file.read()
 
-        if not audio_bytes:
+        if not audio_bytes or len(audio_bytes) == 0:
             raise HTTPException(
                 status_code=400,
-                detail="Uploaded audio file is empty"
+                detail="Uploaded audio file is empty (0 bytes)"
             )
-
-        suffix = os.path.splitext(file.filename or "")[1]
 
         with tempfile.NamedTemporaryFile(
             delete=False,
-            suffix=suffix
+            suffix=suffix or ".wav"
         ) as temp_file:
-
             temp_file.write(audio_bytes)
             temp_path = temp_file.name
 
-        text, language = speech_service.transcribe(temp_path)
-
-        if not text:
-            raise HTTPException(
-                status_code=422,
-                detail="No speech could be detected in the audio"
-            )
+        result = speech_service.transcribe_audio_detailed(
+            temp_path,
+            filename=file.filename
+        )
 
         return SpeechResponse(
-            text=text,
-            language=language
+            text=result["text"],
+            language=result.get("language", "und"),
+            duration=result.get("duration", 0.0),
+            has_speech=result.get("has_speech", False),
+            segments=result.get("segments", []),
+            chunk_count=result.get("chunk_count", 1)
         )
 
     except HTTPException:
         raise
-
-    except Exception:
+    except ValueError as e:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Audio decoding failure: {str(e)}"
+        )
+    except Exception as e:
         raise HTTPException(
             status_code=500,
-            detail="Unable to transcribe audio"
+            detail=f"Unable to transcribe audio: {str(e)}"
         )
-
     finally:
         if temp_path and os.path.exists(temp_path):
-            os.remove(temp_path)
+            try:
+                os.remove(temp_path)
+            except Exception:
+                pass
 
 
 @router.post("/vision/analyze")
