@@ -14,6 +14,7 @@ import com.omragul.identity.enums.RoleType;
 import com.omragul.identity.enums.UserStatus;
 import com.omragul.identity.exception.IdentityException;
 import com.omragul.identity.exception.UserAlreadyExistsException;
+import com.omragul.identity.exception.ResourceNotFoundException;
 import com.omragul.identity.exception.UserLockedException;
 import com.omragul.identity.mapper.UserMapper;
 import com.omragul.identity.repository.RoleRepository;
@@ -29,6 +30,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -117,16 +119,16 @@ public class AuthServiceImpl implements AuthService {
 
         // 1. Find user by username or email
         if (request.getIdentifier().contains("@")) {
-
-            user = userService.getUserEntityByEmail(
-                    request.getIdentifier()
-            );
-
+            user = userRepository.findByEmailAndIsDeletedFalse(request.getIdentifier())
+                    .or(() -> userRepository.findByUsernameAndIsDeletedFalse(request.getIdentifier()))
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "User not found with identifier: " + request.getIdentifier()
+                    ));
         } else {
-
-            user = userService.getUserEntityByUsername(
-                    request.getIdentifier()
-            );
+            user = userRepository.findByUsernameAndIsDeletedFalse(request.getIdentifier())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "User not found with identifier: " + request.getIdentifier()
+                    ));
         }
 
         // 2. Check whether account is locked
@@ -170,19 +172,35 @@ public class AuthServiceImpl implements AuthService {
 
         // 5. Determine active role and validate role selection if provided
         java.util.List<UserRole> assignedRoles = userRoleRepository.findByUserUserId(user.getUserId());
+        List<String> verifiedRoles = assignedRoles.stream()
+                .filter(ur -> ur.getRole() != null && ur.getRole().getRoleName() != null)
+                .map(ur -> ur.getRole().getRoleName().name())
+                .distinct()
+                .toList();
+
+        boolean isAdmin = verifiedRoles.contains("ADMIN");
+        boolean isController = verifiedRoles.contains("CONTROLLER");
+        boolean isUser = verifiedRoles.contains("USER");
+
         String selectedRole;
         if (request.getSelectedRole() != null && !request.getSelectedRole().isBlank()) {
             selectedRole = request.getSelectedRole().trim().toUpperCase().replace("ROLE_", "");
-            String roleToCheck = selectedRole;
-            boolean hasAuthority = assignedRoles.stream()
-                    .filter(ur -> ur.getRole() != null && ur.getRole().getRoleName() != null)
-                    .anyMatch(ur -> ur.getRole().getRoleName().name().equalsIgnoreCase(roleToCheck));
+            boolean hasAuthority = false;
+            if ("ADMIN".equalsIgnoreCase(selectedRole)) {
+                hasAuthority = isAdmin;
+            } else if ("CONTROLLER".equalsIgnoreCase(selectedRole)) {
+                hasAuthority = isAdmin || isController;
+            } else if ("USER".equalsIgnoreCase(selectedRole)) {
+                hasAuthority = isAdmin || isController || isUser;
+            }
             if (!hasAuthority) {
-                throw new com.omragul.identity.exception.NotAuthorizedException("Not authorized");
+                throw new com.omragul.identity.exception.NotAuthorizedException("Access denied. Your account is not authorized to access this portal.");
             }
         } else {
-            if (!assignedRoles.isEmpty() && assignedRoles.get(0).getRole() != null) {
-                selectedRole = assignedRoles.get(0).getRole().getRoleName().name();
+            if (isAdmin) {
+                selectedRole = "ADMIN";
+            } else if (isController) {
+                selectedRole = "CONTROLLER";
             } else {
                 selectedRole = "USER";
             }
@@ -199,10 +217,10 @@ public class AuthServiceImpl implements AuthService {
                 .build();
         userSessionRepository.save(session);
 
-        // 7. Generate access token with permissions and selectedRole
+        // 7. Generate access token with permissions, verified roles and selectedRole
         java.util.Set<String> permissions = rbacAuthorizationService.getUserPermissions(user.getUserId());
         String accessToken =
-                jwtService.generateAccessToken(user, permissions, selectedRole);
+                jwtService.generateAccessToken(user, verifiedRoles, permissions, selectedRole);
 
         // 8. Generate refresh token
         String refreshToken =
@@ -241,20 +259,43 @@ public class AuthServiceImpl implements AuthService {
     public TokenResponseDto refreshAccessToken(String refreshToken) {
 
         // <----Refresh token rotation--->//
-        // 1.Validate the refresh token
+        // 1. Validate the refresh token
         RefreshToken storedRefreshToken = refreshTokenService.validateToken(refreshToken);
 
-        // 2.Get the user associated with the refresh token
+        // 2. Get the user associated with the refresh token
         User user = storedRefreshToken.getUser();
 
-        // 3.Generate new JWT access token with permissions
-        java.util.Set<String> permissions = rbacAuthorizationService.getUserPermissions(user.getUserId());
-        String accessToken = jwtService.generateAccessToken(user, permissions);
+        // 3. Check account lock status and active status
+        if (Boolean.TRUE.equals(user.getAccountLocked()) || user.getStatus() == UserStatus.LOCKED) {
+            throw new UserLockedException("User account is locked");
+        }
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw new IdentityException("User account is not active");
+        }
 
-        // 4.Revoke the old refresh token
+        // 4. Retrieve current verified assigned roles and permissions from database
+        java.util.List<UserRole> assignedRoles = userRoleRepository.findByUserUserId(user.getUserId());
+        java.util.List<String> verifiedRoles = assignedRoles.stream()
+                .filter(ur -> ur.getRole() != null && ur.getRole().getRoleName() != null)
+                .map(ur -> ur.getRole().getRoleName().name())
+                .distinct()
+                .toList();
+
+        if (verifiedRoles.isEmpty()) {
+            verifiedRoles = java.util.List.of("USER");
+        }
+
+        boolean isAdmin = verifiedRoles.contains("ADMIN");
+        boolean isController = verifiedRoles.contains("CONTROLLER");
+        String selectedRole = isAdmin ? "ADMIN" : (isController ? "CONTROLLER" : "USER");
+
+        java.util.Set<String> permissions = rbacAuthorizationService.getUserPermissions(user.getUserId());
+        String accessToken = jwtService.generateAccessToken(user, verifiedRoles, permissions, selectedRole);
+
+        // 5. Revoke the old refresh token
         refreshTokenService.revokeToken(refreshToken);
 
-        // 5.Generate a new refresh token
+        // 6. Generate a new refresh token (token rotation)
         String newRefreshToken =
                 refreshTokenService.createToken(
                         user.getUserId(),
@@ -263,7 +304,7 @@ public class AuthServiceImpl implements AuthService {
                         storedRefreshToken.getUserAgent()
                 );
 
-        // 6.Return both new tokens
+        // 7. Return both new tokens
         return new TokenResponseDto(
                 accessToken,
                 newRefreshToken,
@@ -277,37 +318,30 @@ public class AuthServiceImpl implements AuthService {
     public void logout(String refreshToken) {
         if (refreshToken != null && !refreshToken.isBlank()) {
             try {
-                RefreshToken storedToken = refreshTokenService.validateToken(refreshToken);
-                if (storedToken != null && storedToken.getUser() != null) {
-                    User user = storedToken.getUser();
-                    user.setLastLogoutAt(Instant.now());
-                    userRepository.save(user);
-
-                    var activeSessions = userSessionRepository.findByUserUserIdAndActiveTrue(user.getUserId());
-                    for (var s : activeSessions) {
-                        s.setActive(false);
-                        s.setLogoutTime(Instant.now());
-                        s.setSessionStatus("TERMINATED");
-                        userSessionRepository.save(s);
+                java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+                byte[] hash = digest.digest(refreshToken.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                String tokenHash = java.util.HexFormat.of().formatHex(hash);
+                var optToken = refreshTokenRepository.findByTokenHash(tokenHash);
+                if (optToken.isPresent()) {
+                    RefreshToken rt = optToken.get();
+                    if (!Boolean.TRUE.equals(rt.getRevoked())) {
+                        rt.setRevoked(true);
+                        refreshTokenRepository.save(rt);
                     }
-                }
-            } catch (Exception e) {
-                // If token was already expired or revoked, try to find user by token hash to record logout
-                try {
-                    java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
-                    byte[] hash = digest.digest(refreshToken.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                    String tokenHash = java.util.HexFormat.of().formatHex(hash);
-                    var optToken = refreshTokenRepository.findByTokenHash(tokenHash);
-                    if (optToken.isPresent() && optToken.get().getUser() != null) {
-                        User user = optToken.get().getUser();
+                    if (rt.getUser() != null) {
+                        User user = rt.getUser();
                         user.setLastLogoutAt(Instant.now());
                         userRepository.save(user);
+
+                        var activeSessions = userSessionRepository.findByUserUserIdAndActiveTrue(user.getUserId());
+                        for (var s : activeSessions) {
+                            s.setActive(false);
+                            s.setLogoutTime(Instant.now());
+                            s.setSessionStatus("TERMINATED");
+                            userSessionRepository.save(s);
+                        }
                     }
-                } catch (Exception ignored) {
                 }
-            }
-            try {
-                refreshTokenService.revokeToken(refreshToken);
             } catch (Exception ignored) {
             }
         }

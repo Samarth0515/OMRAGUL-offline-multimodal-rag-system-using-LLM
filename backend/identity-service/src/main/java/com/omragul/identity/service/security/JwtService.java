@@ -14,6 +14,8 @@ public interface JwtService {
 
     String generateAccessToken(User user, Collection<String> permissions, String selectedRole);
 
+    String generateAccessToken(User user, Collection<String> roles, Collection<String> permissions, String selectedRole);
+
     Claims extractClaims(String token);
 
     UUID extractUserId(String token);

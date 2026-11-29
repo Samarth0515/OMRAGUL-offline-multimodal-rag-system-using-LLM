@@ -44,7 +44,10 @@ public class KnowledgeBaseService {
             throw new IllegalArgumentException("Knowledge base name is required");
         }
 
-        UUID resolvedUser = userId != null ? userId : UUID.fromString("71d7427c-bc80-46d9-a3fb-e5ee7d21f915");
+        if (userId == null) {
+            throw new IllegalArgumentException("User ID is required to create knowledge base");
+        }
+        UUID resolvedUser = userId;
 
         String slug = request.getSlug();
         if (slug == null || slug.isBlank()) {
@@ -103,7 +106,10 @@ public class KnowledgeBaseService {
         if (knowledgeBase == null) {
             throw new IllegalArgumentException("Knowledge base cannot be null");
         }
-        UUID resolvedUser = userId != null ? userId : (knowledgeBase.getOwnerId() != null ? knowledgeBase.getOwnerId() : UUID.fromString("71d7427c-bc80-46d9-a3fb-e5ee7d21f915"));
+        UUID resolvedUser = userId != null ? userId : knowledgeBase.getOwnerId();
+        if (resolvedUser == null) {
+            throw new IllegalArgumentException("User ID is required to create knowledge base");
+        }
 
         if (knowledgeBase.getName() == null || knowledgeBase.getName().isBlank()) {
             throw new IllegalArgumentException("Knowledge base name is required");
