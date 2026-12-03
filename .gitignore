@@ -14,6 +14,17 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+!.env.template
+
+# Secrets and private keys
+*.key
+*.p12
+*.pfx
+*.jks
+*private_key*.pem
+private_key.pem
+secrets/
+**/secrets/
 
 ############################
 # IntelliJ IDEA
@@ -113,7 +124,6 @@ frontend/build/
 ############################
 # Docker
 ############################
-**/.dockerignore
 docker-compose.override.yml
 
 ############################
@@ -191,3 +201,36 @@ reports/
 # Windows
 ############################
 Desktop.ini
+
+# Downloaded test datasets
+/datasets/
+
+/scratch/
+
+matrix_results.json
+backend/knowledge-service/storage/
+
+
+# FAISS generated vector indexes
+**/faiss/indexes/
+**/storage/faiss/
+
+# FAISS generated binary files
+*.faiss
+*.index
+
+# Generated document metadata and vector database data
+documents.json
+
+
+# Documentation and implementation reports
+/docs/
+
+# Local development scripts
+/scripts/
+
+# Temporary development files
+/scratch/
+
+# Runtime storage and FAISS indexes
+/storage/

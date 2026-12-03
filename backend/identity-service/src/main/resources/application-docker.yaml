@@ -1,0 +1,9 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+identity:
+  jwt:
+    private-key: ${IDENTITY_JWT_PRIVATE_KEY_PATH:file:/run/secrets/identity_jwt_private_key}
+    public-key: ${IDENTITY_JWT_PUBLIC_KEY_PATH:file:/app/certs/public_key.pem}
+    expiration-minutes: ${IDENTITY_JWT_EXPIRATION_MINUTES:15}
+    issuer: ${IDENTITY_JWT_ISSUER:http://localhost:8080}

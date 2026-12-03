@@ -1,0 +1,7 @@
+target/
+.git/
+.env
+.env.*
+*private_key*.pem
+private_key.pem
+secrets/

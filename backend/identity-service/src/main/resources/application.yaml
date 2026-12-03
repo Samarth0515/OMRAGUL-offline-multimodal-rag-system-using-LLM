@@ -1,3 +1,43 @@
+server:
+  port: ${SERVER_PORT:8080}
+
 spring:
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+
   application:
     name: identity-service
+
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/identity_db}
+    username: ${IDENTITY_DB_USERNAME:${SPRING_DATASOURCE_USERNAME:postgres}}
+    password: ${IDENTITY_DB_PASSWORD:${SPRING_DATASOURCE_PASSWORD:Manager@123}}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: true
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+identity:
+  otp:
+    expiration-minutes: ${IDENTITY_OTP_EXPIRATION_MINUTES:5}
+
+  refresh-token:
+    expiration-days: ${IDENTITY_REFRESH_TOKEN_EXPIRATION_DAYS:30}
+
+  jwt:
+    private-key: ${IDENTITY_JWT_PRIVATE_KEY_PATH:classpath:certs/private_key.pem}
+    public-key: ${IDENTITY_JWT_PUBLIC_KEY_PATH:classpath:certs/public_key.pem}
+    expiration-minutes: ${IDENTITY_JWT_EXPIRATION_MINUTES:15}
+    issuer: ${IDENTITY_JWT_ISSUER:http://localhost:8080}
+
+  security:
+    max-failed-login-attempts: ${IDENTITY_MAX_FAILED_LOGIN_ATTEMPTS:5}
